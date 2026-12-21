@@ -185,11 +185,21 @@ export class Player {
       }
       input.consumeJump();
       car.update(dt, input, ctx.colliders);
+      // posição lógica do jogador (banco do motorista) — usada por interação/entrega
       const off = car.localToWorld(-0.38, -0.18);
       this.x = off.x; this.z = off.z;
       this.world = 'street';
-      this.camera.position.set(off.x, 1.18, off.z);
-      this.camera.rotation.set(this.lookPitch, car.yaw + this.lookYaw, 0);
+      // M4: câmera em terceira pessoa atrás do carro (orbitando com o olhar livre)
+      const camAng = car.yaw + this.lookYaw * 0.75;
+      const backD = 6.2, camH = 2.7 + this.lookPitch * 1.8;
+      const cx = car.x - Math.sin(camAng) * backD;
+      const cz = car.z - Math.cos(camAng) * backD;
+      const tx = car.x + Math.sin(car.yaw) * 1.4;
+      const tz = car.z + Math.cos(car.yaw) * 1.4;
+      const ty = 1.05;
+      const dx = tx - cx, dz = tz - cz, dy = ty - camH;
+      this.camera.position.set(cx, camH, cz);
+      this.camera.rotation.set(Math.atan2(-dy, Math.hypot(dx, dz)), Math.atan2(dx, dz), 0);
       this.currentTarget = null;
       return null;
     }

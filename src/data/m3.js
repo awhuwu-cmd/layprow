@@ -12,8 +12,8 @@ export const BLOCKS = [
 
 export const POIS = [
   { id: 'oficina', kind: 'oficina', name: 'Oficina Rua 9', short: 'OFICINA', x: -122, z: -9.4, side: -1, block: 1, color: '#c08cff', radius: 2.6, label: 'Falar com a oficina' },
-  { id: 'correios', kind: 'correios', name: 'Correios', short: 'CORREIOS', x: -70, z: -9.4, side: -1, block: 2, color: '#f6c453', radius: 2.7, label: 'Usar os Correios' },
-  { id: 'market', kind: 'market', name: 'Mercado do Bairro', short: 'MERCADO', x: -36, z: -9.4, side: -1, block: 3, color: '#7dffb0', radius: 2.6, label: 'Comprar comida no mercado' },
+  { id: 'correios', kind: 'correios', name: 'Correios', short: 'CORREIOS', x: -70, z: -9.4, side: -1, block: 2, color: '#f6c453', radius: 2.7, label: 'Entrar nos Correios' },
+  { id: 'market', kind: 'market', name: 'Mercado do Bairro', short: 'MERCADO', x: -36, z: -9.4, side: -1, block: 3, color: '#7dffb0', radius: 2.6, label: 'Entrar no Mercado do Bairro' },
   { id: 'diner', kind: 'diner', name: 'Lanchonete 24H', short: 'LANCHES', x: -18, z: 9.4, side: 1, block: 3, color: '#ffb84a', radius: 2.6, label: 'Comer na lanchonete' },
   { id: 'gear', kind: 'gear', name: 'EPI & Tech', short: 'EPI & TECH', x: 24, z: 9.4, side: 1, block: 4, color: '#7ee0ff', radius: 2.6, label: 'Comprar equipamento' }
 ];

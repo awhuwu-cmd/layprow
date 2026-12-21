@@ -22,6 +22,7 @@ export class Hud {
     this.elPromptText = $('#promptText');
     this.elCross = $('#crosshair');
     this.elHint = $('#hudHint');
+    this.elFullscreen = $('#btnFullscreen');
     this._last = {
       clock: '', day: '', money: null, mode: '', objective: '', promptId: null,
       heatKey: '', wanted: -1, hungerKey: '', fedKey: '', blockName: null
@@ -108,7 +109,10 @@ export class Hud {
 
     const mode = info.mode || 'walk';
     const world = info.world || info.region || '';
-    const regLabel = world === 'apartment' ? 'APTO 04' : (world === 'street' ? 'RUA 9' : '');
+    const regLabel = world === 'apartment' ? 'APTO 04'
+      : (world === 'market' ? 'MERCADO'
+      : (world === 'correios' ? 'CORREIOS'
+      : (world === 'street' ? (info.roadLabel || 'RUA 9') : '')));
     const modeLabel = mode === 'drive' ? 'NO SEDAN' : (info.computer ? 'VANTA' : 'A PÉ' + (regLabel ? ' · ' + regLabel : ''));
     if (modeLabel !== this._last.mode && this.elMode) {
       this._last.mode = modeLabel;
@@ -141,5 +145,13 @@ export class Hud {
 
   refreshKeyLabels(keyLabel) {
     this._last.promptId = null; // força redesenhar o prompt com a nova tecla
+  }
+
+  // M4: reflete o estado de tela cheia no botão do HUD
+  setFullscreen(on) {
+    if (!this.elFullscreen) return;
+    this.elFullscreen.classList.toggle('active', !!on);
+    this.elFullscreen.textContent = on ? '⤡' : '⛶';
+    this.elFullscreen.title = on ? 'Sair da tela cheia' : 'Tela cheia';
   }
 }

@@ -1,8 +1,10 @@
-// Rua 9 — avenida contínua com 6 quadras (x de -150 a +150) e streaming por chunks.
-// O apartamento 04 fica embutido na fileira norte (Quadra 4). Cada quadra é um chunk com
-// fachadas/vitrines/letreiros/luzes próprios, habilitado só quando o jogador está por perto.
-// Tudo é primitiva + textura procedural; nenhum asset externo é baixado.
+// Rua 9 — avenida contínua com 6 quadras (x de -150 a +150), asfalto até ±176 e streaming por chunks.
+// O apartamento 04 fica embutido na fileira norte (entre a Quadra 3 e a Quadra 4). Cada quadra é um
+// chunk com fachadas/vitrines/letreiros/luzes próprios, habilitado só quando o jogador está por perto.
+// M4: anel norte (Rua 18 Oeste/Leste + Rua 21), pátio interno, céu/skyline afastados e corredores
+// de asfalto reais para o carro virar. Tudo é primitiva + textura procedural; nenhum asset externo.
 import { BLOCKS, POIS, CAMERAS } from '../data/m3.js';
+import { AVE_HALF_X, isAsphalt } from '../data/roadnet.js';
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -14,7 +16,7 @@ function rng(seed) {
   };
 }
 
-export const STREET_HALF = 152;          // meia-largura da avenida desenhada
+export const STREET_HALF = AVE_HALF_X;   // meia-largura da avenida desenhada (176)
 export const STREAM_RADIUS = 62;         // distância (m) do centro da quadra para mantê-la ativa
 export const ALWAYS_ON_CHUNKS = [4];     // quadra do apartamento 04 fica sempre ativa
 export const APT_DOOR_X = 3.0;           // centro do vão da porta do apto 04
@@ -28,6 +30,7 @@ export function buildStreet(scene, mats, opts) {
   const colliders = [];
   const interactables = [];
   const lights = [];
+  const loopLights = [];
   const R = rng(909);
   const rand = () => R();
   const H = STREET_HALF;
@@ -104,37 +107,87 @@ export function buildStreet(scene, mats, opts) {
   const chunkById = id => chunks.find(c => c.id === id) || chunks[0];
   const chunkAtX = x => chunks.find(c => x >= c.minX && x < c.maxX) || (x < chunks[0].minX ? chunks[0] : chunks[chunks.length - 1]);
 
-  // ================= CHÃO (pista em y=0, calçada em y=0.04) =================
+  // ================= CHÃO (pista em y=0, calçada/anel em y=0.04) =================
+  // avenida Rua 9 (x ±176, z ±7) + conectores da Rua 18 (x = ±90, z -77..-7) + Rua 21 (z -70)
   box('road', LEN, 0.2, 14, 0, -0.1, 0, mats.asphalt);
-  box('sidewalkN', LEN, 0.24, 4.6, 0, -0.08, -9.3, mats.sidewalk);
+  box('roadN_W', 14, 0.2, 70, -90, -0.1, -42, mats.asphalt);
+  box('roadN_E', 14, 0.2, 70, 90, -0.1, -42, mats.asphalt);
+  box('roadCross', 166, 0.2, 14, 0, -0.1, -70, mats.asphalt);
+
+  // calçadas e guias da avenida (lado norte interrompido nos conectores)
+  const sidewalkNRun = (tag, x0, x1) => {
+    const w = x1 - x0, cx = (x0 + x1) / 2;
+    box('sidewalkN_' + tag, w, 0.24, 4.6, cx, -0.08, -9.3, mats.sidewalk);
+    box('curbN_' + tag, w, 0.2, 0.16, cx, -0.02, -7.02, mats.curb);
+  };
+  sidewalkNRun('w', -H, -97);
+  sidewalkNRun('mid', -83, 83);
+  sidewalkNRun('e', 97, H);
   box('sidewalkS', LEN, 0.24, 4.6, 0, -0.08, 9.3, mats.sidewalk);
-  box('curbN', LEN, 0.2, 0.16, 0, -0.02, -7.02, mats.curb);
   box('curbS', LEN, 0.2, 0.16, 0, -0.02, 7.02, mats.curb);
+
+  // anel norte: laje interna (x -83..83, z -63..-11.6), calçadas externas e guias
+  box('loopInner', 166, 0.24, 51.4, 0, -0.08, -37.3, mats.sidewalk);
+  box('sidewalkOuterW', 6, 0.24, 65.4, -101, -0.08, -44.3, mats.sidewalk);
+  box('sidewalkOuterE', 6, 0.24, 65.4, 101, -0.08, -44.3, mats.sidewalk);
+  box('sidewalkOuterN', 208, 0.24, 3, 0, -0.08, -78.5, mats.sidewalk);
+  box('curbLoopInnerW', 0.16, 0.2, 51.4, -82.92, -0.02, -37.3, mats.curb);
+  box('curbLoopInnerE', 0.16, 0.2, 51.4, 82.92, -0.02, -37.3, mats.curb);
+  box('curbLoopInnerN', 166, 0.2, 0.16, 0, -0.02, -63.08, mats.curb);
+  box('curbLoopOuterW', 0.16, 0.2, 65.4, -97.08, -0.02, -44.3, mats.curb);
+  box('curbLoopOuterE', 0.16, 0.2, 65.4, 97.08, -0.02, -44.3, mats.curb);
+  box('curbLoopOuterN', 194, 0.2, 0.16, 0, -0.02, -77.08, mats.curb);
 
   // faixas da rua (fundidas em uma malha de tinta)
   const CROSSWALKS = [-118, -25, 46, 82, 124];
   const paints = [];
-  paints.push(mkBox('laneEdgeN', LEN - 4, 0.014, 0.11, 0, 0.012, -6.35, mats.roadPaint));
-  paints.push(mkBox('laneEdgeS', LEN - 4, 0.014, 0.11, 0, 0.012, 6.35, mats.roadPaint));
-  for (let x = -148; x <= 148; x += 5.6) {
+  const edgeRun = (tag, z, x0, x1) => paints.push(mkBox('laneEdge' + tag, x1 - x0, 0.014, 0.11, (x0 + x1) / 2, 0.012, z, mats.roadPaint));
+  edgeRun('Nw', -6.35, -174, -97);
+  edgeRun('Nmid', -6.35, -83, 83);
+  edgeRun('Ne', -6.35, 97, 174);
+  edgeRun('S', 6.35, -174, 174);
+  for (let x = -172; x <= 172; x += 5.6) {
     if (CROSSWALKS.some(cx => Math.abs(x - cx) < 5)) continue;
+    if (Math.abs(Math.abs(x) - 90) < 8) continue; // vãos dos conectores
     paints.push(mkBox('laneDash', 2.6, 0.014, 0.14, x, 0.013, 0, mats.roadPaint));
   }
   for (const cx of CROSSWALKS) {
     for (let i = 0; i < 9; i++) paints.push(mkBox('crosswalk', 3.2, 0.015, 0.55, cx, 0.014, -5.6 + i * 1.4, mats.roadPaint));
+  }
+  // anel norte: faixas centrais, bordas e travessias
+  for (let z = -60.5; z <= -11; z += 5.6) {
+    paints.push(mkBox('loopDashW', 0.12, 0.014, 2.4, -90, 0.013, z, mats.roadPaint));
+    paints.push(mkBox('loopDashE', 0.12, 0.014, 2.4, 90, 0.013, z, mats.roadPaint));
+  }
+  for (let x = -78; x <= 78; x += 5.6) {
+    if (Math.abs(x) < 5) continue;
+    paints.push(mkBox('loopDashC', 2.4, 0.014, 0.12, x, 0.013, -70, mats.roadPaint));
+  }
+  for (const xx of [-95.7, -84.3, 84.3, 95.7]) {
+    paints.push(mkBox('loopEdgeV', 0.11, 0.014, 52, xx, 0.012, -36.2, mats.roadPaint));
+  }
+  for (const zz of [-75.7, -64.3]) {
+    paints.push(mkBox('loopEdgeH', 160, 0.014, 0.11, 0, 0.012, zz, mats.roadPaint));
+  }
+  for (const cx of [-90, 90]) {
+    for (let i = 0; i < 7; i++) paints.push(mkBox('cwLoopV', 0.55, 0.015, 3.0, cx - 4.2 + i * 1.4, 0.014, -12.6, mats.roadPaint));
+  }
+  for (const cx of [-78, 78]) {
+    for (let i = 0; i < 9; i++) paints.push(mkBox('cwLoopC', 3.0, 0.015, 0.55, cx, 0.014, -75.2 + i * 1.3, mats.roadPaint));
   }
   mergeGroup('roadPaintMerged', paints, mats.roadPaint);
 
   // tampa de bueiro
   cyl('manhole', 0.03, 0.9, -3.5, 0.015, 2.3, mats.curb, { tess: 14 });
 
-  // poças ao longo das 6 quadras
+  // poças ao longo das 6 quadras + anel norte
   const puddles = [[-12, 2.6, 3.2, 1.25], [9, -2.4, 2.4, 1.0], [22, 3.0, 3.6, 1.3], [-30, -2.8, 2.6, 1.1], [0.5, -9.2, 1.6, 0.7],
     [-48, 1.8, 3.0, 1.2], [58, -2.0, 2.8, 1.1], [78, 2.4, 2.2, 0.9], [-80, -2.2, 2.6, 1.0], [34, -8.9, 1.8, 0.8],
-    [-112, 2.1, 2.9, 1.1], [-96, -8.8, 1.7, 0.75], [108, -2.5, 2.7, 1.05], [126, 2.2, 3.0, 1.15], [-134, 1.5, 2.4, 1.0], [140, -8.7, 1.8, 0.8]];
+    [-112, 2.1, 2.9, 1.1], [-96, -8.8, 1.7, 0.75], [108, -2.5, 2.7, 1.05], [126, 2.2, 3.0, 1.15], [-134, 1.5, 2.4, 1.0], [140, -8.7, 1.8, 0.8],
+    [-90, -30, 2.8, 1.15], [90, -52, 2.4, 1.0], [-44, -69, 2.6, 1.05], [52, -71, 2.2, 0.95], [-130, -9.1, 1.8, 0.8]];
   for (const [px, pz, sx, sz] of puddles) {
     const p = cyl('puddle', 0.012, 2.0, px, 0.058, pz, mats.puddle || mats.black, { tess: 18 });
-    p.position.y = (Math.abs(pz) >= 6.9 ? 0.04 : 0) + 0.018;
+    p.position.y = (isAsphalt(px, pz) ? 0 : 0.04) + 0.018;
     p.scaling.x = sx / 2; p.scaling.z = sz / 2;
   }
 
@@ -189,9 +242,9 @@ export function buildStreet(scene, mats, opts) {
 
   // ================= SKYLINE DISTANTE (núcleo) =================
   const far = [];
-  for (let i = 0; i < 32; i++) {
-    const sx = -200 + i * 13 + rand() * 6, sh = 26 + rand() * 30, sw = 9 + rand() * 7;
-    far.push(mkBox('farN', sw, sh, 8, sx, sh / 2, -(52 + rand() * 14), mats.skyline));
+  for (let i = 0; i < 36; i++) {
+    const sx = -220 + i * 13 + rand() * 6, sh = 26 + rand() * 30, sw = 9 + rand() * 7;
+    far.push(mkBox('farN', sw, sh, 8, sx, sh / 2, -(88 + rand() * 14), mats.skyline));
     const sh2 = 26 + rand() * 30, sw2 = 9 + rand() * 7;
     far.push(mkBox('farS', sw2, sh2, 8, -sx + 4, sh2 / 2, 52 + rand() * 14, mats.skyline));
   }
@@ -218,8 +271,8 @@ export function buildStreet(scene, mats, opts) {
     m.disableLighting = true; m.backFaceCulling = false; m.fogEnabled = false;
     return m;
   })());
-  plane('starSkyN', 340, 96, 0, 38, -96, skyMat, Math.PI);
-  plane('starSkyS', 340, 96, 0, 38, 96, skyMat, 0);
+  plane('starSkyN', 460, 110, 0, 44, -118, skyMat, Math.PI);
+  plane('starSkyS', 420, 100, 0, 40, 104, skyMat, 0);
   const moonMat = mats._moonMat || (mats._moonMat = (() => {
     const m = new BABYLON.StandardMaterial('m_moon', scene);
     m.emissiveColor = new BABYLON.Color3(0.86, 0.9, 1.0); m.diffuseColor = new BABYLON.Color3(0, 0, 0);
@@ -227,7 +280,7 @@ export function buildStreet(scene, mats, opts) {
     return m;
   })());
   const moon = BABYLON.MeshBuilder.CreateSphere('moon', { diameter: 5.2, segments: 10 }, scene);
-  moon.position.set(-42, 40, -72); moon.material = moonMat; moon.parent = root; moon.isPickable = false;
+  moon.position.set(-60, 44, -100); moon.material = moonMat; moon.parent = root; moon.isPickable = false;
 
   // ================= CONTEÚDO POR QUADRA (chunks) =================
   const cameraNodes = {};
@@ -241,7 +294,7 @@ export function buildStreet(scene, mats, opts) {
     const node = c.node;
     const x0 = b.minX, x1 = b.maxX;
 
-    // ---- fachadas (fileira norte pula o apto 04 na quadra 4) ----
+    // ---- fachadas (fileira norte: vão do apto 04 nas quadras 3/4 e conectores nas quadras 2/5) ----
     const groups = {};
     const rowBoxes = (side, from, to) => {
       const tag = side < 0 ? 'N' : 'S';
@@ -257,12 +310,11 @@ export function buildStreet(scene, mats, opts) {
         x += w; idx++;
       }
     };
-    if (b.id === 4) {
-      rowBoxes(-1, x0, -5.1);
-      rowBoxes(-1, 5.1, x1);
-    } else {
-      rowBoxes(-1, x0, x1);
-    }
+    if (b.id === 3) rowBoxes(-1, x0, -5.1);        // Mercado (Q3) para antes do apto 04
+    else if (b.id === 4) rowBoxes(-1, 5.1, x1);    // Q4 começa depois do apto 04
+    else if (b.id === 2) rowBoxes(-1, -83, x1);    // Q2: conectores em x -97..-83
+    else if (b.id === 5) rowBoxes(-1, x0, 83);     // Q5: conectores em x 83..97
+    else rowBoxes(-1, x0, x1);
     rowBoxes(1, x0, x1);
     for (const key in groups) {
       const g = groups[key];
@@ -277,9 +329,10 @@ export function buildStreet(scene, mats, opts) {
       winGroups[key].meshes.push(mkBox('shopWin' + (side < 0 ? 'N' : 'S'), w, 1.9, 0.08, x, 1.55, side * 11.43, mat, node));
     };
     const winMats = [mats.lampWarm, mats.neonCyanMat, mats.neonPurpleMat, mats.lampWarm, mats.neonCyanMat];
+    const skipWinN = (x) => Math.abs(x) < 7.9 || Math.abs(Math.abs(x) - 90) < 10.8;
     let wi = 0;
     for (let x = x0 + 8; x <= x1 - 6; x += 15.5) {
-      addWin(x, -1, 4.6, winMats[wi % winMats.length]);
+      if (!skipWinN(x)) addWin(x, -1, 4.6, winMats[wi % winMats.length]);
       addWin(x + 5.5, 1, 4.6, winMats[(wi + 2) % winMats.length]);
       wi++;
     }
@@ -290,8 +343,10 @@ export function buildStreet(scene, mats, opts) {
 
     // ---- letreiros neon ----
     const ZNEON = 11.36;
+    const skipNeonN = (sx) => Math.abs(sx) < 5.6 || Math.abs(Math.abs(sx) - 90) < 9.5;
     for (let k = 0; k < 3; k++) {
       const sx = x0 + 12 + k * 13 + (b.id % 2) * 3;
+      if (skipNeonN(sx)) continue;
       const mat = signDefs[(b.id + k) % signDefs.length];
       plane('neonN_' + b.id + '_' + k, 4.8, 1.5, sx, 5.1 + (k % 2) * 0.5, -ZNEON, mat, Math.PI, node);
     }
@@ -300,13 +355,14 @@ export function buildStreet(scene, mats, opts) {
       const mat = signDefs[(b.id + k + 2) % signDefs.length];
       plane('neonS_' + b.id + '_' + k, 4.6, 1.45, sx, 5.2 + ((k + 1) % 2) * 0.4, ZNEON, mat, 0, node);
     }
-    // letreiros verticais
-    mkBox('bladeN_' + b.id, 0.16, 2.4, 0.66, x0 + 5.2, 4.4, -11.09, mats.neonPurpleMat, node);
+    // letreiros verticais (Q4 deslocado para fora do apto; Q2 fora do conector)
+    const bladeX = b.id === 4 ? 8.5 : (b.id === 2 ? -80 : x0 + 5.2);
+    mkBox('bladeN_' + b.id, 0.16, 2.4, 0.66, bladeX, 4.4, -11.09, mats.neonPurpleMat, node);
     mkBox('bladeS_' + b.id, 0.16, 2.2, 0.66, x0 + 41.5, 4.4, 11.09, mats.neonCyanMat, node);
 
     // ---- postes (2 por quadra, com luz real; alternam lado) ----
     const poleDefs = [
-      { x: x0 + 14, z: -8.1 },
+      { x: (b.id === 2 ? x0 + 2.5 : x0 + 14), z: -8.1 },
       { x: x0 + 36, z: 8.1 }
     ];
     for (const pd of poleDefs) {
@@ -340,7 +396,7 @@ export function buildStreet(scene, mats, opts) {
       cyl('binTop', 0.08, 0.64, x, 1.02, z, mats.metal, { tess: 10, parent: node });
       colliders.push({ minX: x - 0.32, maxX: x + 0.32, minZ: z - 0.32, maxZ: z + 0.32 });
     };
-    binAt(x0 + 10, -10.6);
+    binAt(b.id === 2 ? -75 : x0 + 10, -10.6);
     binAt(x0 + 40, 10.6);
     cyl('hydrant', 0.65, 0.24, x0 + 20, 0.38, 7.7, mats.hydrant, { parent: node });
     cyl('hydrantCap', 0.14, 0.32, x0 + 20, 0.74, 7.7, mats.hydrant, { parent: node });
@@ -388,11 +444,97 @@ export function buildStreet(scene, mats, opts) {
     }
   }
 
-  for (const c of chunks) buildChunkContent(chunks.find(b => b.id === c.id) && BLOCKS.find(b => b.id === c.id), c);
+  for (const c of chunks) buildChunkContent(BLOCKS.find(b => b.id === c.id), c);
+
+  // ================= ANEL NORTE: PÁTIO, PRÉDIOS, POSTES E LETREIROS =================
+  // Sempre ativo (fora do streaming por quadra): forma o miolo e o contorno do anel.
+  (function buildLoop() {
+    const loopRoot = new BABYLON.TransformNode('loopRoot', scene);
+    loopRoot.parent = root;
+    const groups = {};
+    const pushB = (mat, w, h, d, x, y, z) => {
+      const key = mat.name || 'loop';
+      if (!groups[key]) groups[key] = { mat, meshes: [] };
+      groups[key].meshes.push(mkBox('loopBld', w, h, d, x, y, z, mat, loopRoot));
+    };
+
+    // fileira norte do pátio (z -58..-42, face sul em z=-42)
+    let x = -82;
+    let bi = 0;
+    while (x < 81.5) {
+      let w = 13 + (rand() * 9 | 0);
+      if (x + w > 82) w = 82 - x;
+      const h = 14 + (rand() * 13 | 0);
+      const mat = mats.facades[(bi + 1) % mats.facades.length];
+      pushB(mat, w, h, 16, x + w / 2, h / 2, -50);
+      colliders.push({ minX: x, maxX: x + w, minZ: -58, maxZ: -42 });
+      x += w; bi++;
+    }
+    // blocos oeste (-68..-58, z -42..-26) e leste (58..68, z -42..26)
+    for (const side of [-1, 1]) {
+      const bx0 = side < 0 ? -68 : 58, bx1 = side < 0 ? -58 : 68;
+      const bz0 = -42, bz1 = -26;
+      const h1 = 13, h2 = 17;
+      pushB(mats.facades[0], bx1 - bx0, h1, 8, (bx0 + bx1) / 2, h1 / 2, bz0 + 4);
+      pushB(mats.facades[2], bx1 - bx0, h2, 8, (bx0 + bx1) / 2, h2 / 2, bz0 + 12);
+      colliders.push({ minX: bx0, maxX: bx1, minZ: bz0, maxZ: bz1 });
+    }
+    for (const key in groups) mergeGroup('loopFacade_' + key, groups[key].meshes, groups[key].mat, loopRoot);
+
+    // letreiros do anel (reusam os materiais neon existentes)
+    plane('loopNeonA', 7.2, 2.0, -44, 5.6, -41.9, mats.neonVanta, Math.PI, loopRoot);
+    plane('loopNeonB', 6.6, 1.9, 22, 5.4, -41.9, mats.neonNos, Math.PI, loopRoot);
+    plane('loopNeonW', 5.2, 1.7, -57.9, 4.7, -34, mats.neonOficina, Math.PI / 2, loopRoot);
+    plane('loopNeonE', 5.2, 1.7, 57.9, 4.7, -34, mats.neonLanch, -Math.PI / 2, loopRoot);
+    plane('loopNeonC', 6.4, 1.8, 0, 5.2, -62.9, mats.neon24h, 0, loopRoot);
+
+    // pátio interno: árvores, bancos, lixeiras e postes (z -40..-24, livres da fileira da avenida)
+    const propCol = (x, z, r) => colliders.push({ minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r });
+    const treeAt = (tx, tz) => {
+      cyl('loopTreeTrunk', 2.6, 0.34, tx, 1.34, tz, mats.woodDark, { parent: loopRoot, tess: 8 });
+      const crown = BABYLON.MeshBuilder.CreateSphere('loopTreeCrown', { diameter: 3.4, segments: 7 }, scene);
+      crown.position.set(tx, 3.5, tz); crown.scaling.y = 0.82; crown.parent = loopRoot; crown.material = mats.leaf || mats.shopWall; crown.isPickable = false;
+      propCol(tx, tz, 0.45);
+    };
+    treeAt(-40, -32); treeAt(-6, -34); treeAt(34, -31);
+    const loopBench = (bx, bz, rot) => {
+      const g = new BABYLON.TransformNode('loopBench', scene);
+      g.parent = loopRoot; g.position.set(bx, 0.04, bz); g.rotation.y = rot || 0;
+      mkBox('loopBenchSeat', 1.9, 0.09, 0.5, 0, 0.48, 0, mats.woodLight, g);
+      mkBox('loopBenchBack', 1.9, 0.5, 0.08, 0, 0.80, -0.24, mats.woodLight, g);
+      propCol(bx, bz, 0.55);
+    };
+    loopBench(-22, -30, 0); loopBench(14, -30, 0); loopBench(-48, -28, Math.PI / 2); loopBench(46, -28, -Math.PI / 2);
+    const dumpAt = (dx, dz) => {
+      mkBox('loopDumpster', 2.2, 1.25, 1.15, dx, 0.66, dz, mats.metal || mats.plastic, loopRoot);
+      mkBox('loopDumpsterLid', 2.26, 0.12, 1.2, dx, 1.32, dz, mats.plastic, loopRoot);
+      colliders.push({ minX: dx - 1.1, maxX: dx + 1.1, minZ: dz - 0.6, maxZ: dz + 0.6 });
+    };
+    dumpAt(-51, -25.4); dumpAt(51, -25.4);
+
+    // postes do anel (luz real; 4 luzes extras)
+    const loopPole = (lx, lz, ldx, ldz, name) => {
+      cyl('loopPole', 5.7, 0.16, lx, 2.85, lz, mats.metal, { parent: loopRoot });
+      mkBox('loopPoleHead', 0.42, 0.14, 0.8, lx + ldx, 5.62, lz + ldz, mats.plastic, loopRoot);
+      mkBox('loopPoleBulb', 0.3, 0.06, 0.56, lx + ldx, 5.55, lz + ldz, mats.lampWarm, loopRoot);
+      const pl = new BABYLON.PointLight(name, new BABYLON.Vector3(lx + ldx, 5.4, lz + ldz), scene);
+      pl.diffuse = new BABYLON.Color3(1.0, 0.86, 0.66); pl.specular = new BABYLON.Color3(0.9, 0.78, 0.6);
+      pl.intensity = 1.05; pl.range = 19; pl.parent = root;
+      lights.push(pl); loopLights.push(pl);
+      colliders.push({ minX: lx - 0.2, maxX: lx + 0.2, minZ: lz - 0.2, maxZ: lz + 0.2 });
+    };
+    loopPole(-82.6, -36, -3.2, 0, 'loopLight_W');
+    loopPole(82.6, -36, 3.2, 0, 'loopLight_E');
+    loopPole(-28, -62.6, 0, -3.0, 'loopLight_C1');
+    loopPole(28, -62.6, 0, -3.0, 'loopLight_C2');
+  })();
 
   // ================= COLISORES ESTRUTURAIS (avenida inteira) =================
-  colliders.push({ minX: -H, maxX: 2.24, minZ: -12.6, maxZ: -11.42 });
-  colliders.push({ minX: 3.76, maxX: H, minZ: -12.6, maxZ: -11.42 });
+  // parede norte quebrada nos conectores (x ±83..±97) e no vão da porta do apto 04
+  colliders.push({ minX: -H, maxX: -97, minZ: -12.6, maxZ: -11.42 });
+  colliders.push({ minX: -83, maxX: 2.24, minZ: -12.6, maxZ: -11.42 });
+  colliders.push({ minX: 3.76, maxX: 83, minZ: -12.6, maxZ: -11.42 });
+  colliders.push({ minX: 97, maxX: H, minZ: -12.6, maxZ: -11.42 });
   colliders.push({ minX: -H, maxX: H, minZ: 11.42, maxZ: 12.6 });
 
   // ================= STREAMING / CHUNKS =================
@@ -489,6 +631,7 @@ export function buildStreet(scene, mats, opts) {
     enabled = !!on; masterEnabled = enabled;
     root.setEnabled(enabled);
     portalLight.setEnabled(enabled);
+    for (const l of loopLights) l.setEnabled(enabled);
     applyChunkPower();
     dropLight.setEnabled(enabled && drop.on);
     if (rainPS) { if (enabled && rainCount > 0) rainPS.start(); else rainPS.stop(); }
@@ -556,7 +699,7 @@ export function buildStreet(scene, mats, opts) {
   setEnabled(true);
 
   return {
-    root, colliders, interactables, lights, chunks, cameraNodes,
+    root, colliders, interactables, lights, chunks, cameraNodes, portalLight,
     STREAM_RADIUS, ALWAYS_ON_CHUNKS,
     setEnabled, setRain, update, getRain: () => enabled && rainCount > 0,
     doorPivot, dropRoot,

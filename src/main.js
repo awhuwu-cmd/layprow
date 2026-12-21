@@ -1,6 +1,6 @@
-// PROJECT BLACKLINE — orquestrador do protótipo M3 (mundo contínuo, 6 quadras, serviços, loja, federal).
+// PROJECT BLACKLINE — orquestrador M4 (bairro aberto: anel norte, interiores, rivais, mãos e tela cheia).
 // Fluxo: boot → menu → campanha (apartamento + avenida sem carregamento, VANTA, carro, encomendas,
-// fome/mercado, fornecedores→loja→Correios, calor/polícia, risco federal e Banco Atlas) → pausa/ajustes.
+// fome/mercado, fornecedores→loja→Correios, calor/polícia, risco federal, Banco Atlas e vida de bairro) → pausa/ajustes.
 import { APP, QUALITY, loadSettings, saveSettings, prettyKey } from './core/config.js';
 import { GameState, defaultState } from './core/state.js';
 import { Input } from './core/input.js';
@@ -10,7 +10,10 @@ import { $, show, toast, fade, sleep, formatSavedAt, formatMoney, escapeHtml } f
 import { WorldMaterials } from './world/materials.js';
 import { buildApartment } from './world/apartment.js';
 import { buildStreet, APT_DOOR_X, APT_DOOR_Z } from './world/street.js';
-import { WORLD_BOUNDS, APT_SPAWN, STREET_SPAWN, regionOf, groundY, blockName } from './world/worldmap.js';
+import { WORLD_BOUNDS, APT_SPAWN, STREET_SPAWN, regionOf, groundY, blockName, isInteriorRegion, nearestPOI } from './world/worldmap.js';
+import { buildInteriors, INTERIOR_ROOMS, interiorAt, interiorBounds, roomById } from './world/interiors.js';
+import { Rivals, RIVAL_DEFS } from './world/rivals.js';
+import { roadNameAt, nearestIntersection, clampToRoads, isAsphalt } from './data/roadnet.js';
 import { Vehicle } from './world/vehicle.js';
 import { Player } from './world/player.js';
 import { Police } from './world/police.js';
@@ -22,6 +25,8 @@ import { Minimap } from './ui/minimap.js';
 import { TouchControls } from './ui/touch.js';
 import { SettingsUI } from './ui/settings.js';
 import { Computer } from './ui/computer.js';
+import { getHandsUI } from './ui/hands.js';
+import { toggleFullscreen, enterFullscreen, onFullscreenChange, fullscreenSupported, isFullscreen } from './core/fullscreen.js';
 import { POIS, FOOD_ITEMS, GEAR_ITEMS, CAMERAS, MARKET_EVENTS } from './data/m3.js';
 
 const canvas = $('#renderCanvas');
@@ -37,8 +42,10 @@ let audioReady = false;
 let state = null;
 let engine = null, scene = null, camera = null, mats = null, apt = null, street = null, vehicle = null, player = null, dayNight = null, computer = null, police = null;
 let crowd = null, feds = null, minimap = null;
+let interiors = null, rivals = null, hands = null;
 let menu = null, hud = null, touch = null, settingsUI = null;
 let serviceOpen = false, servicePoi = null;
+let fridgeOpen = false;
 let lastFedStage = 0;
 let hungerWarned = false;
 let allInteractables = [];
@@ -81,7 +88,7 @@ function refreshTouchVisibility() {
   const active = isTouchActive();
   input.touchMode = active;
   input.wantLock = !active;
-  const visible = mode === 'playing' && active && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !serviceOpen;
+  const visible = mode === 'playing' && active && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !serviceOpen && !fridgeOpen;
   if (touch) {
     touch.setVisible(visible);
     touch.setActive(visible);
@@ -146,6 +153,10 @@ function onSettingsClosed(returnTo) {
 }
 
 async function handleMenuAction(act) {
+  // M4: tela cheia + orientação já no gesto de iniciar/continuar (quando o navegador suporta)
+  if ((act === 'new' || act === 'continue') && fullscreenSupported()) {
+    try { enterFullscreen(); } catch (e) { /* ignora */ }
+  }
   await ensureAudioOnGesture();
   if (audioReady) audio.uiClick();
   if (act === 'new') await startNew(false);
@@ -173,6 +184,7 @@ function pauseGame() {
   if (mode !== 'playing' || !state || busy) return;
   if (computer && computer.isOpen) return;
   if (serviceOpen) return;
+  if (fridgeOpen) return;
   if (settingsUI && settingsUI.isOpen()) return;
   mode = 'paused';
   input.enable(false);
@@ -277,6 +289,8 @@ function buildGame(loaded) {
   scene.clearColor = new BABYLON.Color4(0.02, 0.03, 0.06, 1);
   scene.ambientColor = new BABYLON.Color3(0.1, 0.11, 0.14);
   scene.skipPointerMovePicking = true;
+  // M4: apartamento + rua + 2 interiores + luzes da viatura/portal exigem mais luzes simultâneas
+  try { scene.maxSimultaneousLights = 12; } catch (e) { /* ignora */ }
 
   camera = new BABYLON.UniversalCamera('blacklineCam', new BABYLON.Vector3(APT_SPAWN.x, 1.64, APT_SPAWN.z), scene);
   camera.minZ = 0.07;
@@ -296,11 +310,21 @@ function buildGame(loaded) {
   street.setDropPoint(null);
   styleDropBeacon();
   apt.setLamp(state.flag('lampOn'));
-  apt.setTv(state.flag('tvOn'));
+  const tvOnInit = state.flag('tvOn');
+  const tvChInit = ((Math.round(Number(state.data.tvChannel) || 0) % 3) + 3) % 3;
+  state.data.tvChannel = tvChInit;
+  apt.setTv(tvOnInit, tvChInit);
   apt.setDeskLamp(true);
   apt.setMonitor(true);
   street.setRain(settings.graphics.rain !== false && q.rain > 0 ? q.rain : 0);
   for (const cam of CAMERAS) street.setCameraOff(cam.id, state.isCameraOff(cam.id));
+
+  // ---- M4: interiores visitáveis (Mercado e Correios), rivais do bairro e mãos visíveis ----
+  interiors = buildInteriors(scene, mats);
+  interiors.setEnabled(true);
+  rivals = new Rivals(scene, mats, { audio, parent: street.root });
+  rivals.setEnabled(true);
+  hands = getHandsUI(audio);
 
   vehicle = new Vehicle(scene, mats, {
     audio,
@@ -346,24 +370,26 @@ function buildGame(loaded) {
     groundY,
     onStep: () => { state.data.stats.steps++; }
   });
-  allInteractables = apt.interactables.concat(street.interactables);
+  allInteractables = apt.interactables.concat(street.interactables, interiors.interactables);
 
   const p = state.data.player || {};
   let px = Number.isFinite(p.x) ? p.x : APT_SPAWN.x;
   let pz = Number.isFinite(p.z) ? p.z : APT_SPAWN.z;
   px = clamp(px, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
   pz = clamp(pz, WORLD_BOUNDS.minZ, WORLD_BOUNDS.maxZ);
+  const startRoom = interiorAt(px, pz);
   world = regionOf(px, pz);
-  let startCols = apt.colliders.concat(street.colliders, vehicle.getColliders());
+  let startCols = apt.colliders.concat(street.colliders, interiors.colliders, vehicle.getColliders());
   if (!street.isDoorOpen()) startCols.push(street.getDoorCollider());
   if (blockedAt(px, pz, startCols)) {
     if (world === 'apartment') { px = APT_SPAWN.x; pz = APT_SPAWN.z; }
+    else if (startRoom) { px = startRoom.spawn.x; pz = startRoom.spawn.z; }
     else { px = STREET_SPAWN.x; pz = STREET_SPAWN.z; }
   }
   const pyaw = Number.isFinite(p.yaw) ? p.yaw : (world === 'apartment' ? APT_SPAWN.yaw : STREET_SPAWN.yaw);
   const ppitch = Number.isFinite(p.pitch) ? p.pitch : -0.02;
   if (world === 'street') state.setFlag('wentOutside', true);
-  player.setWorld(world, px, pz, pyaw, ppitch, WORLD_BOUNDS);
+  player.setWorld(world, px, pz, pyaw, ppitch, startRoom ? interiorBounds(startRoom) : WORLD_BOUNDS);
   player.teleport(px, pz, pyaw, ppitch);
   touchSetMode(player.mode);
   syncAptDoorLabel();
@@ -433,6 +459,7 @@ function touchSetMode(m) {
 
 function cleanupGame() {
   if (audioReady) { try { audio.sirenStop(); } catch (e) { /* ignora */ } }
+  if (hands) { try { hands.cancel(); } catch (e) { /* ignora */ } show('#handsLayer', false); }
   if (computer) {
     try { if (computer.isOpen) computer.close('cleanup'); } catch (e) { /* ignora */ }
     try { if (computer._unsubscribe) computer._unsubscribe(); } catch (e) { /* ignora */ }
@@ -448,10 +475,11 @@ function cleanupGame() {
   if (engine) { try { engine.dispose(); } catch (e) { /* ignora */ } }
   scene = null; engine = null; camera = null; mats = null; apt = null; street = null;
   player = null; dayNight = null; state = null; police = null; allInteractables = [];
-  crowd = null; feds = null;
-  serviceOpen = false; servicePoi = null;
+  crowd = null; feds = null; interiors = null; rivals = null; hands = null;
+  serviceOpen = false; servicePoi = null; fridgeOpen = false;
   show('#computer', false);
   show('#serviceModal', false);
+  show('#fridgeModal', false);
   show('#minimapBox', false);
   if (hud) hud.show(false);
 }
@@ -602,6 +630,7 @@ function handleCaught() {
   }
   touchSetMode('walk');
   // levado para a calçada em frente ao apto 04
+  player.bounds = WORLD_BOUNDS;
   player.teleport(STREET_SPAWN.x, STREET_SPAWN.z, STREET_SPAWN.yaw, STREET_SPAWN.pitch);
   world = 'street';
   if (hud) hud._last.mode = '';
@@ -675,6 +704,7 @@ function handleFederalRaid() {
     }
   }
   touchSetMode('walk');
+  player.bounds = WORLD_BOUNDS;
   player.teleport(STREET_SPAWN.x, STREET_SPAWN.z, STREET_SPAWN.yaw, STREET_SPAWN.pitch);
   world = 'street';
   if (hud) hud._last.mode = '';
@@ -728,8 +758,10 @@ function runSystems(dt, nowMs, inComputer) {
   lastWanted = lvl;
 
   // viatura: patrulha e perseguição (com o VANTA aberto ou em serviço o jogador está "dentro"; a viatura não entra)
+  const playerRegionNow = player ? regionOf(player.x, player.z) : 'street';
+  const playerIndoor = !!player && (serviceOpen || fridgeOpen || isInteriorRegion(playerRegionNow));
   if (!inComputer && police && player) {
-    const indoor = serviceOpen || regionOf(player.x, player.z) === 'apartment';
+    const indoor = playerIndoor;
     const vx = player.mode === 'drive' && vehicle ? Math.sin(vehicle.yaw) * vehicle.speed : (player.vx || 0);
     const vz = player.mode === 'drive' && vehicle ? Math.cos(vehicle.yaw) * vehicle.speed : (player.vz || 0);
     const caught = police.update(dt, {
@@ -739,11 +771,32 @@ function runSystems(dt, nowMs, inComputer) {
     if (caught) handleCaught();
   }
 
-  // M3: federais (observam, perseguem ou cercam a porta; nunca capturam dentro do apto)
-  if (!inComputer && !serviceOpen && feds && player) {
-    const indoor = regionOf(player.x, player.z) === 'apartment';
+  // M3: federais (observam, perseguem ou cercam a porta; nunca capturam dentro de casa/lojas)
+  if (!inComputer && !serviceOpen && !fridgeOpen && feds && player) {
+    const indoor = playerIndoor;
     const fr = feds.update(dt, { px: player.x, pz: player.z, stage: state.fedStage(), indoor, now: nowMs / 1000 });
     if (fr && fr.caught) handleFederalRaid();
+  }
+
+  // M4: rivais do bairro (mexem no ponto de entrega, deduram pacotes e fogem de procurados)
+  if (rivals && player) {
+    const drop = street ? street.getDropPoint() : { on: false, x: 0, z: 0 };
+    const indoor = inComputer || playerIndoor;
+    const revents = rivals.update(dt, {
+      px: player.x, pz: player.z, drop,
+      hasPackages: (state.data.stock.pacotes || 0) > 0,
+      wanted: lvl, heat: state.data.heat, indoor
+    });
+    for (const ev of (revents || [])) {
+      if (ev.type === 'steal') {
+        state.addHeat(ev.amount || 10);
+        if (audioReady) { try { audio.alertHeat(state.wantedLevel() || 1); } catch (e) { /* ignora */ } }
+        toast(ev.text || 'Um rival mexeu no ponto de entrega: calor +10.', { title: 'RIVAL · ' + String(ev.name || '').toUpperCase(), kind: 'bad', ms: 5600 });
+      } else if (ev.type === 'snitch') {
+        state.addHeat(ev.amount || 4);
+        toast(ev.text || 'Um rival te viu com pacotes: calor +4.', { title: 'RIVAL · ' + String(ev.name || '').toUpperCase(), kind: 'warn', ms: 5000 });
+      }
+    }
   }
 
   syncDropMarker(false);
@@ -757,9 +810,9 @@ function consumeTouchInteract() {
   return false;
 }
 
-// colisores ativos: apto + rua + carro (opcional) + porta externa (quando fechada)
+// colisores ativos: apto + rua + interiores + carro (opcional) + porta externa (quando fechada)
 function currentColliders(includeVehicle) {
-  const cols = apt.colliders.concat(street.colliders);
+  const cols = apt.colliders.concat(street.colliders, interiors ? interiors.colliders : []);
   if (includeVehicle !== false && vehicle) cols.push(...vehicle.getColliders());
   if (street && !street.isDoorOpen()) {
     const dc = street.getDoorCollider();
@@ -1047,7 +1100,98 @@ function closeService() {
   servicePoi = null;
   show('#serviceModal', false);
   if (mode === 'playing' && !busy) {
-    if (!(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen())) {
+    if (!(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !fridgeOpen) {
+      input.enable(true);
+      if (!input.touchMode) input.requestLock();
+    }
+  }
+  refreshTouchVisibility();
+}
+
+// ---------- M4: entrar/sair de interiores (Mercado e Correios) ----------
+function enterInterior(poiId) {
+  if (!player || busy || mode !== 'playing') return false;
+  const room = INTERIOR_ROOMS.find(r => r.poiId === poiId || r.id === poiId);
+  if (!room || player.mode === 'drive') return false;
+  player.bounds = interiorBounds(room);
+  player.teleport(room.spawn.x, room.spawn.z, room.spawn.yaw, -0.02);
+  world = player.region();
+  if (hud) { hud._last.mode = ''; hud._last.blockName = null; }
+  if (audioReady) { try { audio.door(); } catch (e) { /* ignora */ } }
+  toast('Você entrou: ' + room.name + '. Use o balcão ou a porta ao sul para sair.', { title: room.name.toUpperCase(), ms: 4600 });
+  refreshTouchVisibility();
+  return true;
+}
+
+function leaveInterior(roomId) {
+  if (!player || busy) return false;
+  const room = (roomId && roomById(roomId)) || INTERIOR_ROOMS.find(r => r.region === regionOf(player.x, player.z));
+  if (!room) return false;
+  player.bounds = WORLD_BOUNDS;
+  player.teleport(room.outside.x, room.outside.z, room.outside.yaw, -0.02);
+  world = player.region();
+  if (hud) { hud._last.mode = ''; hud._last.blockName = null; }
+  if (audioReady) { try { audio.door(); } catch (e) { /* ignora */ } }
+  toast('Você saiu para a Rua 9.', { title: room.name.toUpperCase() });
+  refreshTouchVisibility();
+  return true;
+}
+
+// ---------- M4: geladeira do Apartamento 04 (comida grátis) ----------
+function renderFridge() {
+  const body = $('#fridgeBody');
+  if (!body || !state) return;
+  const h = escapeHtml;
+  const d = state.data;
+  body.innerHTML = '';
+  const note = (txt, cls) => {
+    const e = document.createElement('div');
+    e.className = 'svc-note ' + (cls || '');
+    e.textContent = txt;
+    body.appendChild(e);
+    return e;
+  };
+  note('Comida caseira e água · saciedade ' + Math.round(d.hunger) + '% (' + state.hungerLabel() + ') · grátis, sem custo', 'gold');
+  note('A geladeira é abastecida pela vizinhança fictícia do 04. Comer aqui repõe a saciedade sem gastar dinheiro.');
+  for (const item of FOOD_ITEMS) {
+    const full = d.hunger >= 99.5;
+    const c = document.createElement('div');
+    c.className = 'svc-card';
+    c.innerHTML = '<div class="svc-head"><b>' + h(item.name) + '</b><span class="price">GRÁTIS</span></div>' +
+      '<small>' + h(item.desc) + ' · recupera ' + item.hunger + '% de saciedade</small>';
+    c.appendChild(svcButton(full ? 'JÁ ESTÁ SACIADO' : 'PEGAR E COMER · GRÁTIS', '', () => {
+      const r = state.eatFood(item.id, { price: 0, place: 'Geladeira do Apartamento 04' });
+      if (r.ok) {
+        if (audioReady) { try { audio.confirm(); } catch (e) { /* ignora */ } }
+        toast(item.name + ' da geladeira. Saciedade ' + Math.round(r.hunger) + '%.', { title: 'GELADEIRA' });
+      } else {
+        if (audioReady) audio.error();
+        toast('Não deu: ' + r.reason + '.', { title: 'GELADEIRA', kind: 'bad' });
+      }
+      renderFridge();
+    }, full));
+    body.appendChild(c);
+  }
+}
+
+function openFridge() {
+  if (fridgeOpen || busy || !state || mode !== 'playing') return;
+  fridgeOpen = true;
+  input.enable(false);
+  input.releaseLock();
+  if (touch) { touch.resetRun(); touch.resetStick(); }
+  if (audioReady) { try { audio.door(); } catch (e) { /* ignora */ } }
+  show('#fridgeModal', true);
+  renderFridge();
+  refreshTouchVisibility();
+}
+
+function closeFridge() {
+  if (!fridgeOpen) return;
+  fridgeOpen = false;
+  show('#fridgeModal', false);
+  if (mode === 'playing' && !busy) {
+    if (!(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !serviceOpen) {
       input.enable(true);
       if (!input.touchMode) input.requestLock();
     }
@@ -1071,17 +1215,46 @@ async function doInteract(t) {
         toast('Não foi possível entregar: ' + r.reason + '.', { title: 'ENTREGA', kind: 'bad' });
         break;
       }
-      if (audioReady) audio.delivery();
-      toast('Entrega para ' + r.client + ': +' + formatMoney(r.pay) + ' (bônus de qualidade ' + formatMoney(r.bonus) + '). Calor +' + r.heat + '.', { title: 'ENTREGA FEITA', ms: 5400 });
       syncDropMarker(false);
+      let done = false;
+      const finishDelivery = () => {
+        if (done) return;
+        done = true;
+        if (audioReady) audio.delivery();
+        toast('Entrega para ' + r.client + ': +' + formatMoney(r.pay) + ' (bônus de qualidade ' + formatMoney(r.bonus) + '). Calor +' + r.heat + '.', { title: 'ENTREGA FEITA', ms: 5400 });
+      };
+      // M4: mãos visíveis entregam o pacote; o resultado já foi creditado pelo estado
+      if (hands) {
+        const started = hands.playDelivery({ client: r.client, pay: r.pay, onDone: finishDelivery });
+        if (!started && !done) finishDelivery();
+      } else {
+        finishDelivery();
+      }
       break;
     }
     case 'tv': {
-      const on = !state.flag('tvOn');
-      state.setFlag('tvOn', on);
-      apt.setTv(on);
-      if (audioReady) audio.uiClick();
-      toast(on ? 'TV ligada no canal NÓS 24H.' : 'TV desligada.');
+      const channels = (mats && Array.isArray(mats.tvChannels) && mats.tvChannels.length)
+        ? mats.tvChannels : ['CANAL NÓS · 24H', 'CANAL NÓS · CLIMA', 'CANAL NÓS · CINEMA'];
+      const chanName = (i) => (mats && typeof mats.getTvChannelName === 'function') ? mats.getTvChannelName(i) : channels[i];
+      let ch = ((Math.round(Number(state.data.tvChannel) || 0) % channels.length) + channels.length) % channels.length;
+      if (!state.flag('tvOn')) {
+        state.data.tvChannel = ch;
+        state.setFlag('tvOn', true);
+        apt.setTv(true, ch);
+        if (audioReady) audio.uiClick();
+        toast('TV ligada: ' + chanName(ch) + '.', { title: 'TV' });
+      } else if (ch + 1 < channels.length) {
+        ch++;
+        state.data.tvChannel = ch;
+        apt.setTv(true, ch);
+        if (audioReady) audio.uiClick();
+        toast('TV: ' + chanName(ch) + '.', { title: 'TV' });
+      } else {
+        state.setFlag('tvOn', false);
+        apt.setTv(false, ch);
+        if (audioReady) audio.uiClick();
+        toast('TV desligada.');
+      }
       break;
     }
     case 'lamp': {
@@ -1093,15 +1266,29 @@ async function doInteract(t) {
       break;
     }
     case 'fridge':
-      if (audioReady) audio.door();
-      toast('Geladeira: água, café e uma sobra de ontem. Nada que valha a pena.');
+      openFridge();
       break;
     case 'window':
       if (audioReady) audio.uiClick();
       toast('A rua 9 continua molhada e acesa. Lá embaixo, o sedan preto espera na pista.');
       break;
     default:
-      if (t.id && String(t.id).startsWith('poi_')) { openService(t.poiId || String(t.id).slice(4)); break; }
+      // M4: interiores (balcão de serviço e porta de saída)
+      if (t.kind === 'interior_service' || (t.id && String(t.id).startsWith('int_service_'))) {
+        openService(t.poiId || String(t.id).slice('int_service_'.length));
+        break;
+      }
+      if (t.kind === 'interior_exit' || (t.id && String(t.id).startsWith('int_exit_'))) {
+        leaveInterior(t.roomId || String(t.id).slice('int_exit_'.length));
+        break;
+      }
+      // M4: fachadas visitáveis (Mercado e Correios) entram no interior; demais POIs abrem o serviço
+      if (t.id && String(t.id).startsWith('poi_')) {
+        const pid = t.poiId || String(t.id).slice(4);
+        if ((pid === 'market' || pid === 'correios') && enterInterior(pid)) break;
+        openService(pid);
+        break;
+      }
       if (audioReady) audio.uiClick();
   }
 }
@@ -1117,12 +1304,13 @@ function updateMinimap(dt) {
     px: player.x, pz: player.z,
     yaw: player.mode === 'drive' && vehicle ? vehicle.yaw : player.yaw,
     car: vehicle && player.mode !== 'drive' ? { x: vehicle.x, z: vehicle.z, yaw: vehicle.yaw } : null,
-    police: police ? { x: police.x, z: police.z, chasing: police.chasing } : null,
+    police: police ? { x: police.x, z: police.z, chasing: police.chasing, units: police.units } : null,
+    rivals: rivals ? rivals.rivals : null,
     crowd: crowd ? { cars: crowd.cars, peds: crowd.peds } : null,
     feds: feds ? { mode: feds.mode, suv: feds.suv, agents: feds.agents } : null,
     dropX: a ? a.x : null, dropZ: a ? a.z : null,
     eventTitle: ev ? ev.title : '',
-    blockName: world === 'apartment' ? 'Apartamento 04' : blockName(player.x),
+    blockName: world === 'apartment' ? 'Apartamento 04' : (world === 'market' ? 'Mercado do Bairro' : (world === 'correios' ? 'Correios' : blockName(player.x, player.z))),
     isCameraOff: (id) => state.isCameraOff(id)
   });
   minimap.draw();
@@ -1139,7 +1327,11 @@ function updateRegion() {
     state.setFlag('wentOutside', true);
     toast('Rua 9. Chuva fina, neon e o sedan preto estacionado na pista.', { title: 'LADO DE FORA', ms: 5200 });
   }
-  if (hud) hud._last.mode = '';
+  if (reg === 'street' && (from === 'market' || from === 'correios')) {
+    // saída de loja: garante limites da rua
+    if (player.bounds && player.bounds !== WORLD_BOUNDS) player.bounds = WORLD_BOUNDS;
+  }
+  if (hud) { hud._last.mode = ''; hud._last.blockName = null; }
 }
 
 function tick() {
@@ -1216,7 +1408,16 @@ function tick() {
   runSystems(dt, nowMs, false);
   syncSky(false);
   street.update(dt, now, { x: player.x, z: player.z });
-  if (crowd) crowd.update(dt, { px: player.x, pz: player.z });
+  if (interiors) interiors.update(dt, now);
+  if (crowd) {
+    const driving = player.mode === 'drive' && vehicle;
+    crowd.update(dt, {
+      px: player.x, pz: player.z,
+      siren: !!(police && police.sirenOn),
+      fast: driving ? Math.abs(vehicle.speed) > 6 : Math.hypot(player.vx || 0, player.vz || 0) > 4.5,
+      car: driving ? { x: vehicle.x, z: vehicle.z, yaw: vehicle.yaw, speed: vehicle.speed } : null
+    });
+  }
   updateMinimap(dt);
 
   computer.setClock(state.clock());
@@ -1226,7 +1427,8 @@ function tick() {
     world,
     keyLabel: prettyKey(settings.keys.interact),
     jumpKey: prettyKey(settings.keys.jump),
-    blockName: world === 'apartment' ? 'Apartamento 04' : blockName(player.x),
+    blockName: world === 'apartment' ? 'Apartamento 04' : (world === 'market' ? 'Mercado do Bairro' : (world === 'correios' ? 'Correios' : blockName(player.x, player.z))),
+    roadLabel: roadNameAt(player.x, player.z),
     computer: false
   });
   scene.render();
@@ -1296,7 +1498,7 @@ function init() {
       handlePauseAction(b.dataset.act);
     });
   }
-  // M3: modal de serviços (fechar por ×, clique no fundo ou Esc)
+  // M3/M4: modal de serviços e geladeira (fechar por ×, clique no fundo ou Esc)
   const svcModal = $('#serviceModal');
   if (svcModal) {
     svcModal.addEventListener('click', (e) => {
@@ -1305,9 +1507,32 @@ function init() {
       if (c) { if (audioReady) audio.uiClick(); closeService(); }
     });
   }
+  const fridgeModal = $('#fridgeModal');
+  if (fridgeModal) {
+    fridgeModal.addEventListener('click', (e) => {
+      if (e.target === fridgeModal) closeFridge();
+      const c = e.target.closest && e.target.closest('#fridgeClose');
+      if (c) { if (audioReady) audio.uiClick(); closeFridge(); }
+    });
+  }
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && fridgeOpen) { e.preventDefault(); closeFridge(); return; }
     if (e.key === 'Escape' && serviceOpen) { e.preventDefault(); closeService(); }
   });
+  // M4: botão de tela cheia do HUD + sincronização do estado (HUD e VANTA)
+  const btnFull = $('#btnFullscreen');
+  if (btnFull) {
+    if (!fullscreenSupported()) btnFull.style.opacity = '0.55';
+    btnFull.addEventListener('click', () => {
+      if (audioReady) { try { audio.uiClick(); } catch (e) { /* ignora */ } }
+      try { toggleFullscreen(document.documentElement); } catch (e) { /* ignora */ }
+    });
+  }
+  onFullscreenChange((on) => {
+    if (hud) hud.setFullscreen(on);
+    if (computer) computer.syncFullscreen(on);
+  });
+  if (hud) hud.setFullscreen(isFullscreen());
   const credits = $('#credits');
   if (credits) {
     credits.addEventListener('click', (e) => {
@@ -1353,17 +1578,37 @@ function init() {
     get crowd() { return crowd; },
     get feds() { return feds; },
     get minimap() { return minimap; },
+    get interiors() { return interiors; },
+    get rivals() { return rivals; },
+    get hands() { return hands; },
     get serviceOpen() { return serviceOpen; },
+    get fridgeOpen() { return fridgeOpen; },
     save: (manual) => saveGame(manual !== false),
     openComputer: () => openComputer(),
     openApp: (id, opts) => computer && computer.openApp(id, opts),
     openService: (poiId) => openService(poiId),
     closeService: () => closeService(),
+    openFridge: () => openFridge(),
+    closeFridge: () => closeFridge(),
+    enterInterior: (poiId) => enterInterior(poiId),
+    leaveInterior: (roomId) => leaveInterior(roomId),
+    toggleFullscreen: () => toggleFullscreen(document.documentElement),
+    enterFullscreen: () => enterFullscreen(),
+    isFullscreen,
+    fullscreenSupported,
     takePhoto: () => takePhotoNow(),
     restOnSofa: () => restOnSofa(),
     regionOf,
     groundY,
     blockName,
+    isInteriorRegion,
+    interiorAt,
+    roadNameAt,
+    nearestIntersection,
+    clampToRoads,
+    isAsphalt,
+    RIVAL_DEFS,
+    INTERIOR_ROOMS,
     stats: () => ({
       fps: engine ? engine.getFps() : 0, meshes: scene ? scene.meshes.length : 0,
       materials: scene ? scene.materials.length : 0,

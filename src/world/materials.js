@@ -309,17 +309,56 @@ export class WorldMaterials {
     this.screenMat.emissiveTexture = this.screenOff; this.screenMat.emissiveColor = new BABYLON.Color3(0.8, 0.85, 1);
     this.screenMat.disableLighting = true; this.screenMat.maxSimultaneousLights = 0; this.screenMat.backFaceCulling = false;
 
-    const drawTv = (on) => (ctx, w, h) => {
+    // M4: canais de TV desenhados no mesmo DynamicTexture (captura a variável ctx do callback)
+    this.tvChannel = 0;
+    this.tvOnCtx = null;
+    const drawTvChannel = (ctx, w, h, ch) => {
+      ctx.globalAlpha = 1; ctx.shadowBlur = 0; ctx.textAlign = 'center';
       ctx.fillStyle = '#07090f'; ctx.fillRect(0, 0, w, h);
-      if (!on) return;
+      if (ch === 1) {
+        // Canal Clima
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, '#0b2740'); g.addColorStop(1, '#123b55');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = 'rgba(126,224,255,.25)';
+        for (let i = 0; i < 22; i++) { const rx = (i * 53) % w, ry = (i * 37) % h; ctx.fillRect(rx, ry, 2, 14); }
+        ctx.fillStyle = '#eaf6ff'; ctx.font = 'bold 30px monospace';
+        ctx.fillText('CHUVA NA RUA 9', w / 2, h * 0.44);
+        ctx.fillStyle = '#7ee0ff'; ctx.font = '20px monospace';
+        ctx.fillText('19°C · UMIDADE 88% · NOITE', w / 2, h * 0.62);
+        ctx.fillStyle = 'rgba(160,200,230,.7)'; ctx.font = '15px monospace';
+        ctx.fillText('CANAL NÓS · CLIMA 24H', w / 2, h * 0.86);
+        return;
+      }
+      if (ch === 2) {
+        // Canal Filmes
+        const g = ctx.createLinearGradient(0, 0, w, h);
+        g.addColorStop(0, '#1a0f2c'); g.addColorStop(0.55, '#0c1024'); g.addColorStop(1, '#05070f');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = 'rgba(176,107,255,.45)'; ctx.lineWidth = 3; ctx.strokeRect(26, 22, w - 52, h - 60);
+        ctx.fillStyle = '#d9c2ff'; ctx.font = 'bold 34px monospace';
+        ctx.fillText('MADRUGADA', w / 2, h * 0.48);
+        ctx.fillStyle = 'rgba(234,246,255,.82)'; ctx.font = '17px monospace';
+        ctx.fillText('FILME B · SESSÃO DA MADRUGADA', w / 2, h * 0.63);
+        ctx.fillStyle = '#f6c453'; ctx.font = '15px monospace';
+        ctx.fillText('CANAL NÓS · CINEMA', w / 2, h * 0.87);
+        return;
+      }
+      // Canal 0: barra de cores + NÓS 24H (visual M2/M3)
       const bars = ['#c9c9c9', '#c9c900', '#00c9c9', '#00c900', '#c900c9', '#c90000', '#0000c9'];
       bars.forEach((c, i) => { ctx.fillStyle = c; ctx.globalAlpha = 0.62; ctx.fillRect(i * w / 7, 0, w / 7 + 1, h * 0.62); });
       ctx.globalAlpha = 1; ctx.fillStyle = '#07090f'; ctx.fillRect(0, h * 0.62, w, h * 0.38);
-      ctx.fillStyle = '#7ee0ff'; ctx.textAlign = 'center'; ctx.font = 'bold 28px monospace'; ctx.shadowColor = '#7ee0ff'; ctx.shadowBlur = 12;
+      ctx.fillStyle = '#7ee0ff'; ctx.font = 'bold 28px monospace'; ctx.shadowColor = '#7ee0ff'; ctx.shadowBlur = 12;
       ctx.fillText('CANAL NÓS · 24H', w / 2, h * 0.84); ctx.shadowBlur = 0;
     };
-    this.tvOn = this.dyn('tvOn', 512, 288, drawTv(true));
-    this.tvOff = this.dyn('tvOff', 512, 288, drawTv(false));
+    const drawTv = (on, ch) => (ctx, w, h) => {
+      if (!on) { ctx.globalAlpha = 1; ctx.shadowBlur = 0; ctx.fillStyle = '#07090f'; ctx.fillRect(0, 0, w, h); return; }
+      drawTvChannel(ctx, w, h, ch || 0);
+    };
+    this.tvChannels = ['CANAL NÓS · 24H', 'CANAL NÓS · CLIMA', 'CANAL NÓS · CINEMA'];
+    this.tvOn = this.dyn('tvOn', 512, 288, drawTv(true, 0));
+    this.tvOff = this.dyn('tvOff', 512, 288, drawTv(false, 0));
+    this._drawTvChannel = drawTvChannel;
     this.tvMat = new BABYLON.StandardMaterial('m_tv', S);
     this.tvMat.diffuseColor = new BABYLON.Color3(0, 0, 0); this.tvMat.specularColor = new BABYLON.Color3(0.2, 0.24, 0.3);
     this.tvMat.emissiveTexture = this.tvOff; this.tvMat.emissiveColor = new BABYLON.Color3(1, 1, 1);
@@ -448,8 +487,21 @@ export class WorldMaterials {
     this.screenMat.emissiveTexture = on ? this.screenOn : this.screenOff;
   }
 
-  setTv(on) {
+  // M4: liga/desliga e troca de canal no mesmo DynamicTexture (canal 0..2)
+  setTv(on, channel) {
     if (!this.tvMat) return;
+    if (Number.isFinite(channel)) this.tvChannel = ((Math.round(channel) % 3) + 3) % 3;
+    if (on && this.tvOn && this._drawTvChannel) {
+      try {
+        const ctx = this.tvOn.getContext();
+        this._drawTvChannel(ctx, 512, 288, this.tvChannel || 0);
+        this.tvOn.update(true);
+      } catch (e) { /* textura dinâmica indisponível: mantém a anterior */ }
+    }
     this.tvMat.emissiveTexture = on ? this.tvOn : this.tvOff;
+  }
+
+  getTvChannelName() {
+    return (this.tvChannels && this.tvChannels[this.tvChannel || 0]) || 'CANAL NÓS · 24H';
   }
 }

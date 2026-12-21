@@ -1,5 +1,9 @@
 // Sedan executivo preto — malha em primitivas, física arcade própria, faróis, setas, buzina e som.
 // Convenção: frente do carro = +Z local; yaw 0 aponta para +Z.
+// M4: a pista é a união de corredores (avenida + conectores + Rua 21); o carro desliza nas bordas
+// e perde velocidade ao bater, como antes.
+import { clampToRoads, DRIVE_HALF, AVE_HALF_X } from '../data/roadnet.js';
+
 const CAR = {
   halfW: 0.94,
   halfL: 2.3,
@@ -29,8 +33,8 @@ export class Vehicle {
     this.entered = false;
     this.signal = 'off';
     this.signalTime = 0;
-    // M3: avenida contínua com 6 quadras (±146)
-    this.road = { xMin: -146, xMax: 146, zMin: -5.95, zMax: 5.95 };
+    // M4: avenida Rua 9 até ±174 (desenhada ±176); conectores do anel norte são outros corredores
+    this.road = { xMin: -(AVE_HALF_X - 2), xMax: AVE_HALF_X - 2, zMin: -DRIVE_HALF, zMax: DRIVE_HALF };
 
     this._build();
     this._applyTransform();
@@ -325,13 +329,15 @@ export class Vehicle {
     let nx = this.x + Math.sin(newYaw) * this.speed * dt;
     let nz = this.z + Math.cos(newYaw) * this.speed * dt;
 
-    // colisão: limites da avenida (clamp) + colisores do mundo (desliza por eixo)
-    const r = this.road;
+    // colisão: bordas da união de corredores (clamp) + colisores do mundo (desliza por eixo)
     let hitBoundary = false;
-    if (nx < r.xMin) { nx = r.xMin; hitBoundary = true; }
-    if (nx > r.xMax) { nx = r.xMax; hitBoundary = true; }
-    if (nz < r.zMin) { nz = r.zMin; hitBoundary = true; }
-    if (nz > r.zMax) { nz = r.zMax; hitBoundary = true; }
+    const onRoad = clampToRoads(nx, nz);
+    if (onRoad.hit) { nx = onRoad.x; nz = onRoad.z; hitBoundary = true; }
+    // limites absolutos do mundo (rede de segurança)
+    if (nx < -AVE_HALF_X) { nx = -AVE_HALF_X; hitBoundary = true; }
+    if (nx > AVE_HALF_X) { nx = AVE_HALF_X; hitBoundary = true; }
+    if (nz < -78.5) { nz = -78.5; hitBoundary = true; }
+    if (nz > 8.5) { nz = 8.5; hitBoundary = true; }
 
     let hitObstacle = false;
     if (this._blockedAt(nx, nz, newYaw, colliders)) {

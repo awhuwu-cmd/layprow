@@ -1,7 +1,8 @@
-name: Build Android APK (M3)
+name: Build Android APK (M4)
 
 # Gera o APK de depuração do PROJECT BLACKLINE na nuvem (sem ocupar o celular).
 # Dispara em push na branch principal e manualmente em Actions > Run workflow.
+# M4: além de paisagem, injeta modo imersivo (tela cheia real, barras escondidas) na MainActivity.
 on:
   push:
     branches: [main, master]
@@ -69,6 +70,77 @@ jobs:
           print('screenOrientation=', 'sensorLandscape' in p.read_text(encoding='utf-8'))
           PY
 
+      - name: Modo imersivo (tela cheia e barras escondidas)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          base = Path('android/app/src/main/java/com/vetka/blackline')
+          f = base / 'MainActivity.java'
+          if not f.exists():
+              cands = list(base.glob('*.java')) if base.exists() else []
+              f = cands[0] if cands else f
+          f.parent.mkdir(parents=True, exist_ok=True)
+          s = f.read_text(encoding='utf-8')
+          imports = [
+              'import android.os.Build;',
+              'import android.view.View;',
+              'import android.view.Window;',
+              'import android.view.WindowManager;',
+          ]
+          add_imports = '\n'.join(i for i in imports if i not in s)
+          if add_imports:
+              idx = s.find('import ')
+              if idx >= 0:
+                  s = s[:idx] + add_imports + '\n' + s[idx:]
+              else:
+                  idx = s.find('public class')
+                  s = s[:idx] + add_imports + '\n\n' + s[idx:]
+          helper = '''
+              private void applyImmersive() {
+                  Window w = getWindow();
+                  if (Build.VERSION.SDK_INT >= 28) {
+                      WindowManager.LayoutParams lp = w.getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      w.setAttributes(lp);
+                  }
+                  if (Build.VERSION.SDK_INT >= 30) {
+                      w.setDecorFitsSystemWindows(false);
+                  }
+                  View decor = w.getDecorView();
+                  decor.setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                      | View.SYSTEM_UI_FLAG_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                  );
+                  w.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+                  w.setStatusBarColor(0x00000000);
+                  w.setNavigationBarColor(0x00000000);
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) applyImmersive();
+              }
+          '''
+          if 'applyImmersive' not in s:
+              anchor = s.find('@Override', s.find('public void onCreate') if 'public void onCreate' in s else 0)
+              if anchor < 0:
+                  anchor = s.rfind('}')
+              s = s[:anchor] + helper + '\n' + s[anchor:]
+              # chama applyImmersive() antes do super.onCreate no onCreate
+              if 'public void onCreate' in s:
+                  m = s.find('public void onCreate')
+                  b = s.find('{', m)
+                  if b >= 0:
+                      s = s[:b + 1] + '\n          applyImmersive();' + s[b + 1:]
+          f.write_text(s, encoding='utf-8')
+          print('immersive=', 'applyImmersive' in f.read_text(encoding='utf-8'), 'file=', str(f))
+          PY
+
       - name: Sincronizar Capacitor
         run: npx cap sync android
 
@@ -81,27 +153,27 @@ jobs:
       - name: Separar APK
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/debug/app-debug.apk out/project-blackline-m3-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/project-blackline-m4-debug.apk
           ls -lh out
 
       - name: Guardar artifact
         uses: actions/upload-artifact@v4
         with:
-          name: project-blackline-m3-debug-apk
-          path: out/project-blackline-m3-debug.apk
+          name: project-blackline-m4-debug-apk
+          path: out/project-blackline-m4-debug.apk
           if-no-files-found: error
 
       - name: Publicar na Release (download direto no celular)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: m3-build-${{ github.run_number }}
-          name: PROJECT BLACKLINE M3 — build ${{ github.run_number }}
+          tag_name: m4-build-${{ github.run_number }}
+          name: PROJECT BLACKLINE M4 — build ${{ github.run_number }}
           body: |
-            APK de depuração (debug) do PROJECT BLACKLINE M3, gerado automaticamente pelo GitHub Actions.
+            APK de depuração (debug) do PROJECT BLACKLINE M4, gerado automaticamente pelo GitHub Actions.
 
-            - Versão do jogo: v0.3.0 (M3)
-            - Android: paisagem (sensorLandscape), WebView local via Capacitor
+            - Versão do jogo: v0.4.0 (M4 · bairro aberto)
+            - Android: paisagem (sensorLandscape) + modo imersivo (tela cheia, barras escondidas), WebView local via Capacitor
             - Assinatura: debug (instala em aparelho com "fontes desconhecidas" liberado)
-            - Uso: baixe o `project-blackline-m3-debug.apk` abaixo e instale no Android.
-          files: out/project-blackline-m3-debug.apk
+            - Uso: baixe o `project-blackline-m4-debug.apk` abaixo e instale no Android.
+          files: out/project-blackline-m4-debug.apk
           prerelease: true

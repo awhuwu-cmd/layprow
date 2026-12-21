@@ -86,12 +86,12 @@ function findBtn(root, re) {
   const { regionOf, groundY, WORLD_BOUNDS, APT_SPAWN, STREET_SPAWN } = await import('../src/world/worldmap.js');
   ok(APT_ORIGIN.x === 0 && APT_ORIGIN.y === 0.04 && APT_ORIGIN.z === -15.25, 'APT_ORIGIN em (0, 0.04, -15.25)');
   ok(APT_SPAWN.x === 2.2 && Math.abs(APT_SPAWN.z - (-13.35)) < 1e-9, 'spawn do apto em coordenadas do mundo (z=-13.35)');
-  ok(WORLD_BOUNDS.minX === -150 && WORLD_BOUNDS.maxX === 150 && WORLD_BOUNDS.minZ === -19.2 && WORLD_BOUNDS.maxZ === 11.0, 'limites do mundo contínuo (6 quadras ±150)');
+  ok(WORLD_BOUNDS.minX === -176 && WORLD_BOUNDS.maxX === 176 && WORLD_BOUNDS.minZ === -80.0 && WORLD_BOUNDS.maxZ === 11.0, 'limites do mundo M4: avenida ±176 e anel norte até z=-80');
   ok(regionOf(0, -13) === 'apartment' && regionOf(3.0, -11.5) === 'apartment', 'interior do apto é região apartment');
   ok(regionOf(3.0, -11.49) === 'street' && regionOf(8, -13) === 'street' && regionOf(0, 0) === 'street', 'rua é região street');
   ok(regionOf(0, -19.5) === 'street' && regionOf(5, -13) === 'street', 'fora dos limites do apto é rua');
   ok(groundY(0, -13) === 0.04 && groundY(20, 8) === 0.04 && groundY(20, -8) === 0.04, 'piso do apto e calçadas em y=0.04');
-  ok(groundY(20, 0) === 0 && groundY(20, 6.8) === 0 && groundY(20, 7) === 0.04, 'pista em y=0 e calçada a partir de |z|>=6.9');
+  ok(groundY(20, 0) === 0 && groundY(20, 7.5) === 0.04 && groundY(20, -70) === 0 && groundY(0, -40) === 0.04, 'asfalto (avenida e Rua 21) em y=0; calçada/quadra em y=0.04');
   ok(STREET_SPAWN.x === 3.0 && Math.abs(STREET_SPAWN.z + 9.8) < 1e-9, 'spawn da rua em (3.0, -9.8)');
 
   // ============ MUNDO 3D (NullEngine) ============
@@ -679,7 +679,7 @@ function findBtn(root, re) {
     player.enterCar();
     ok(player.mode === 'drive' && player.region() === 'street', 'entra no carro');
     player.update(1 / 60, { colliders: [], interactables: [] });
-    ok(camera.position.y > 1.0 && camera.position.y < 1.4, 'câmera interna do carro (y=' + camera.position.y.toFixed(2) + ')');
+    ok(camera.position.y > 2.4 && camera.position.y < 3.0 && Math.hypot(camera.position.x - vehicle.x, camera.position.z - vehicle.z) > 5.5, 'câmera em terceira pessoa atrás do carro (y=' + camera.position.y.toFixed(2) + ', d=' + Math.hypot(camera.position.x - vehicle.x, camera.position.z - vehicle.z).toFixed(2) + ')');
     ok(player.exitCar(carCols) === true && player.mode === 'walk', 'sai do carro');
     ok(!player._blocked(player.x, player.z, vehicle.getColliders()), 'posição de saída fora do carro');
     ok(Math.hypot(player.x - vehicle.x, player.z - vehicle.z) > 1.5, 'sai ao lado do carro');
@@ -1228,7 +1228,7 @@ function findBtn(root, re) {
     const icons = document.querySelectorAll('#vantaIcons .vicon');
     ok(icons.length === 12, 'desktop tem 12 ícones (' + icons.length + ')');
     ok(icons.map(i => i.dataset.app).includes('orders'), 'ícone Encomendas presente');
-    ok(document.querySelectorAll('#vantaDock button').length === 12, 'dock tem 12 atalhos');
+    ok(document.querySelectorAll('#vantaDock button').length === 14, 'dock M4 tem 14 botões (INÍCIO + 12 apps + APPS)');
     // ordenação e badges
     ok(document.querySelector('#vantaIcons [data-badge="orders"]').style.display === 'none', 'badge de encomendas começa escondido');
     comp.open();
@@ -1808,19 +1808,22 @@ function findBtn(root, re) {
   try {
     const { Crowd } = await import('../src/world/crowd.js');
     const crowd = new Crowd(scene, mats);
-    ok(crowd.cars.length === 8 && crowd.peds.length === 8, '8 carros e 8 pedestres NPC');
+    ok(crowd.cars.length === 12 && crowd.peds.length === 12, '12 carros e 12 pedestres NPC (avenida + anel norte)');
     ok(crowd.root && crowd.root.isEnabled() && crowd.enabled === true, 'crowd nasce habilitado');
     const x0 = crowd.cars[0].x, p0 = crowd.peds[0].x;
     crowd.update(0.1);
     ok(crowd.cars[0].x !== x0 && crowd.peds[0].x !== p0, 'update move carros e pedestres');
     ok(Math.abs(crowd.peds[0].legL.rotation.x + crowd.peds[0].legR.rotation.x) < 1e-9 && crowd.peds[0].legL.rotation.x !== 0, 'pernas dos pedestres balançam em oposição');
-    crowd.cars[0].x = 147.8; crowd.cars[0].dir = 1; crowd.cars[0].speed = 10;
+    crowd.cars[0].x = 167.8; crowd.cars[0].dir = 1; crowd.cars[0].speed = 10; crowd.cars[0].baseSpeed = 10;
+    crowd.cars[1].x = -120; crowd.cars[2].x = -40; crowd.cars[3].x = 60;
     crowd.update(0.1);
-    ok(near(crowd.cars[0].x, -147.2, 1e-6), 'carro no sentido leste cruza +148 e reaparece em -147.2');
-    crowd.cars[4].x = -147.8; crowd.cars[4].dir = -1; crowd.cars[4].speed = 10;
+    ok(near(crowd.cars[0].x, -167.2, 1e-6), 'carro no sentido leste cruza +168 e reaparece em -167.2');
+    crowd.cars[4].x = -167.8; crowd.cars[4].dir = -1; crowd.cars[4].speed = 10; crowd.cars[4].baseSpeed = 10;
+    crowd.cars[5].x = 120; crowd.cars[6].x = 50; crowd.cars[7].x = -60;
     crowd.update(0.1);
-    ok(near(crowd.cars[4].x, 147.2, 1e-6), 'carro no sentido oeste cruza -148 e reaparece em +147.2');
-    crowd.cars[0].x = 0; crowd.cars[0].dir = 1; crowd.cars[0].speed = 10;
+    ok(near(crowd.cars[4].x, 167.2, 1e-6), 'carro no sentido oeste cruza -168 e reaparece em +167.2');
+    crowd.cars[0].x = 0; crowd.cars[0].dir = 1; crowd.cars[0].speed = 10; crowd.cars[0].baseSpeed = 10;
+    crowd.cars[1].x = -120; crowd.cars[2].x = -40; crowd.cars[3].x = 60;
     crowd.update(999);
     ok(near(crowd.cars[0].x, 1.0, 1e-6), 'dt é limitado a 0,1 s (carro anda 1 m)');
     crowd.setEnabled(false);
@@ -1956,7 +1959,7 @@ function findBtn(root, re) {
   try {
     const { Vehicle, CAR } = await import('../src/world/vehicle.js');
     ok(CAR.maxSteer === 0.62, 'esterço máximo do sedan aumentou para 0,62 rad');
-    ok(vehicle.road.xMin === -146 && vehicle.road.xMax === 146 && vehicle.road.zMin === -5.95 && vehicle.road.zMax === 5.95, 'limites da avenida: x ±146 e pista z ±5,95');
+    ok(vehicle.road.xMin === -174 && vehicle.road.xMax === 174 && vehicle.road.zMin === -5.95 && vehicle.road.zMax === 5.95, 'limites da avenida M4: x ±174 e pista z ±5,95');
     const vIn = (steer, accel) => ({ moveVector: () => ({ x: steer, y: accel, m: 1 }), running: () => false, wasCode: () => false, wasPressed: () => false });
     vehicle.reset(5.2, -5.1, Math.PI / 2, true);
     for (let i = 0; i < 60; i++) vehicle.update(1 / 60, vIn(0, 1), []);
@@ -1964,10 +1967,10 @@ function findBtn(root, re) {
     for (let i = 0; i < 20; i++) vehicle.update(1 / 60, vIn(1, 0.2), []);
     ok(vehicle.steer > 0.3, 'esterço responde ao comando (> 0,3 rad: ' + vehicle.steer.toFixed(2) + ')');
     // clamp nas bordas da avenida
-    vehicle.reset(145.8, -3.1, Math.PI / 2);
+    vehicle.reset(173.8, -3.1, Math.PI / 2);
     vehicle.speed = 15;
     vehicle.update(0.1, vIn(0, 0), []);
-    ok(vehicle.x === 146 && vehicle.speed < 15, 'carro não passa de x=146 e perde velocidade na borda');
+    ok(vehicle.x === 174 && vehicle.speed < 15, 'carro não passa de x=174 e perde velocidade na borda');
     vehicle.reset(0, 5.9, 0);
     vehicle.speed = 10;
     vehicle.update(0.1, vIn(0, 0), []);
@@ -2005,7 +2008,7 @@ function findBtn(root, re) {
     for (let i = 0; i < 800; i++) {
       pol.update(0.05, { px: 0, pz: -13, wanted: 0, inCar: false, indoor: false });
       if (pol.x > maxX) maxX = pol.x;
-      if (Math.abs(pol.x) > 146.001 || Math.abs(pol.z) > 10.7) { ok(false, 'viatura saiu dos limites da avenida'); break; }
+      if (Math.abs(pol.x) > 166.001 || Math.abs(pol.z) > 10.7) { ok(false, 'viatura saiu dos limites da avenida'); break; }
     }
     ok(maxX > 100, 'patrulha estendida percorre a avenida até o leste (maxX=' + maxX.toFixed(1) + ')');
     // perseguição a pé
@@ -2505,13 +2508,298 @@ function findBtn(root, re) {
     ok(!comp.isOpen && comp.windows.size === 0, 'close(exit) desliga o VANTA e limpa janelas');
   } catch (e) { ok(false, 'desktop M3: ' + errMsg(e)); }
 
-  section('M3 — PWA, Capacitor e arquivos da versão 0.3.0');
+  // ======================================================================
+  // ============ M4: BAIRRO ABERTO, MÃOS, LOJAS, RIVAIS, TELA CHEIA ======
+  // ======================================================================
+  section('M4 — rede viária, anel norte e mundo aberto');
+  try {
+    const rn = await import('../src/data/roadnet.js');
+    const { blockName: blockNameM4, isInteriorRegion } = await import('../src/world/worldmap.js');
+    ok(rn.AVE_HALF_X === 176 && rn.AVE_HALF_Z === 7 && rn.DRIVE_HALF === 5.95 && rn.ROADS.length === 4, 'rede viária: avenida ±176, pista ±5,95 e 4 ruas');
+    ok(rn.INTERSECTIONS.length === 4 && rn.INTERSECTIONS.map(i => i.id).join(',') === 'ave-oeste,ave-leste,norte-no,norte-ne', '4 cruzamentos principais');
+    ok(rn.NORTH_LOOP.length === 4 && rn.NORTH_LOOP_REV.length === 4 && rn.AVENUE_LOOP.length === 4, 'anéis de trânsito/polícia definidos');
+    ok(rn.isAsphalt(0, 0) && rn.isAsphalt(90, -40) && rn.isAsphalt(0, -70) && rn.isAsphalt(-160, 4), 'asfalto na avenida, Rua 18 e Rua 21');
+    ok(!rn.isAsphalt(20, 20) && !rn.isAsphalt(0, -40) && !rn.isAsphalt(90, -80), 'fora das ruas não é asfalto');
+    let cl = rn.clampToRoads(10, 20);
+    ok(cl.hit && cl.x === 10 && cl.z === 5.95, 'clampToRoads puxa (10,20) para a borda da avenida z=5,95');
+    cl = rn.clampToRoads(90, -40);
+    ok(!cl.hit && cl.x === 90 && cl.z === -40, 'ponto no corredor leste da Rua 18 fica livre');
+    cl = rn.clampToRoads(176, 0);
+    ok(cl.hit && cl.x === 174 && cl.z === 0, 'clampToRoads limita x=176 a 174');
+    cl = rn.clampToRoads(97, -40);
+    ok(cl.hit && Math.abs(cl.x - 95.95) < 1e-9 && cl.z === -40, 'clampToRoads puxa x=97 para 95,95 no corredor leste');
+    ok(rn.lineOnRoads(-160, 0, 160, 0) && rn.lineOnRoads(90, -10, 90, -70), 'lineOnRoads aceita avenida e Rua 18');
+    ok(!rn.lineOnRoads(-160, 0, 0, -70) && !rn.lineOnRoads(0, -10, 0, -70), 'lineOnRoads rejeita atalho fora das ruas');
+    const rd = rn.routeVia(20, 0, 120, 0);
+    ok(rd.via === null && rd.x === 120 && rd.z === 0, 'routeVia direto pela avenida');
+    const rt = rn.routeVia(160, 0, 90, -40);
+    ok(rt.via === 'ave-leste' && rt.x === 90 && rt.z === 0, 'routeVia mira o cruzamento Rua 9 × Rua 18 Leste');
+    ok(rn.roadNameAt(20, 0) === 'Rua 9' && /Rua 18/.test(rn.roadNameAt(90, -40)) && rn.roadNameAt(0, -70) === 'Rua 21' && rn.roadNameAt(0, -40) === '', 'roadNameAt nomeia Rua 9, Rua 18, Rua 21 e vazio');
+    ok(rn.nearestIntersection(88, -2, 10).id === 'ave-leste' && rn.nearestIntersection(0, -40, 5) === null, 'nearestIntersection acha o cruzamento próximo');
+    ok(blockNameM4(-60, 130) === 'Mercado do Bairro · interior' && blockNameM4(60, 130) === 'Correios · interior', 'blockName reconhece interiores');
+    ok(/Rua 21|Anel Norte/.test(blockNameM4(0, -40)), 'blockName no anel norte cita Rua 21/Anel Norte');
+    ok(isInteriorRegion('apartment') && isInteriorRegion('market') && isInteriorRegion('correios') && !isInteriorRegion('street'), 'isInteriorRegion cobre apto, mercado e Correios');
+  } catch (e) { ok(false, 'M4 rede viária: ' + errMsg(e)); }
+
+  section('M4 — interiores visitáveis (Mercado e Correios)');
+  try {
+    const { INTERIOR_ROOMS, buildInteriors, interiorAt, interiorBounds, roomById } = await import('../src/world/interiors.js');
+    ok(INTERIOR_ROOMS.length === 2 && INTERIOR_ROOMS.map(r => r.id).join(',') === 'market,correios', '2 salas visitáveis: Mercado e Correios');
+    const roomM = interiorAt(-60, 130), roomC = interiorAt(60, 130);
+    ok(roomM && roomM.id === 'market' && roomC && roomC.id === 'correios' && roomById('correios') === roomC, 'interiorAt/roomById localizam as salas');
+    ok(!interiorAt(0, 130) && !interiorAt(NaN, 130), 'fora das salas retorna null');
+    const b = interiorBounds(roomM);
+    ok(b && Math.abs(b.minX - (-67.55)) < 1e-9 && Math.abs(b.maxX - (-52.45)) < 1e-9 && Math.abs(b.minZ - 124.45) < 1e-9 && Math.abs(b.maxZ - 135.55) < 1e-9, 'limites internos afastados das paredes');
+    const inter = buildInteriors(scene, mats);
+    ok(inter.rooms.length === 2 && inter.groups.length === 2 && inter.lights.length === 4 && inter.colliders.length >= 10, 'construção: 2 grupos, 4 luzes e colisores');
+    ok(inter.interactables.length === 4, '4 interativos (balcão e saída por sala)');
+    const iids = inter.interactables.map(i => i.id);
+    ok(['int_service_market', 'int_exit_market', 'int_service_correios', 'int_exit_correios'].every(id => iids.includes(id)), 'ids dos interativos de interior');
+    ok(inter.interactables.find(i => i.id === 'int_service_market').kind === 'interior_service' && inter.interactables.find(i => i.id === 'int_exit_market').kind === 'interior_exit' && inter.interactables.find(i => i.id === 'int_exit_market').region === 'market', 'tipos e região dos interativos');
+    inter.update(0.016, 0);
+    const i0 = inter.lights[0].intensity;
+    inter.update(0.016, 1.2);
+    ok(Math.abs(inter.lights[0].intensity - i0) > 1e-4, 'luzes do interior pulsam no update');
+    inter.setEnabled(false);
+    ok(!inter.root.isEnabled() && inter.lights.every(l => !l.isEnabled()), 'setEnabled(false) desliga raiz e luzes do interior');
+    inter.setEnabled(true);
+    ok(inter.root.isEnabled() && inter.lights.every(l => l.isEnabled()), 'setEnabled(true) religa interiores');
+  } catch (e) { ok(false, 'M4 interiores: ' + errMsg(e)); }
+
+  section('M4 — rivais do bairro (roubo no ponto, dedurada e fuga)');
+  try {
+    const { Rivals, RIVAL_DEFS } = await import('../src/world/rivals.js');
+    ok(RIVAL_DEFS.length === 3 && RIVAL_DEFS.map(r => r.id).join(',') === 'corvo,vespa,mula', '3 rivais definidos: Corvo, Vespa e Mula');
+    const rv = new Rivals(scene, mats, { audio: makeAudioSpy() });
+    ok(rv.rivals.length === 3 && rv.enabled && rv.root.isEnabled() && rv.rivals.every(r => r.root.isEnabled()), 'rivais nascem habilitados com 3 nós');
+    const r0 = rv.rivals[0];
+    const rx0 = r0.x;
+    rv.update(0.1, { px: 100, pz: 0, drop: { on: false, x: 0, z: 0 }, hasPackages: false, wanted: 0, heat: 0, indoor: false });
+    ok(r0.x !== rx0 && r0.state === 'roam', 'rival vagueia pela rua');
+    // roubo no ponto de entrega: fica 2,4 s mexendo e emite steal (+10)
+    r0.x = 24; r0.z = 8.5; r0.state = 'roam'; r0.timer = 0; r0.cooldown = 0;
+    rv.update(0.1, { px: 100, pz: 0, drop: { on: true, x: 24, z: 8.5 }, hasPackages: false, wanted: 0, heat: 0, indoor: false });
+    ok(r0.state === 'deal' && r0.timer > 2.2 && r0.mark.isEnabled(), 'rival começa a mexer no ponto (deal, marcador aceso)');
+    let stealEv = null;
+    for (let i = 0; i < 30 && !stealEv; i++) {
+      const evs = rv.update(0.1, { px: 100, pz: 0, drop: { on: true, x: 24, z: 8.5 }, hasPackages: false, wanted: 0, heat: 0, indoor: false });
+      stealEv = evs.find(e => e.type === 'steal');
+    }
+    ok(stealEv && stealEv.amount === 10 && stealEv.rival === 'corvo' && rv.steals === 1 && r0.state === 'roam' && r0.cooldown > 20, 'após 2,4 s emite steal (+10), conta e entra em cooldown');
+    // dedurada: jogador com pacotes a 6 m (fora do raio de fuga)
+    const r1 = rv.rivals[1];
+    r1.x = 42; r1.z = 8.7; r1.state = 'roam'; r1.timer = 0; r1.cooldown = 0;
+    rv.update(0.1, { px: 48, pz: 8.7, drop: { on: false, x: 0, z: 0 }, hasPackages: true, wanted: 0, heat: 0, indoor: false });
+    ok(r1.state === 'snitch' && r1.mark.isEnabled(), 'rival vê pacotes a 6 m e começa a dedurar (snitch)');
+    let snitchEv = null;
+    for (let i = 0; i < 16 && !snitchEv; i++) {
+      const evs = rv.update(0.1, { px: 48, pz: 8.7, drop: { on: false, x: 0, z: 0 }, hasPackages: true, wanted: 0, heat: 0, indoor: false });
+      snitchEv = evs.find(e => e.type === 'snitch');
+    }
+    ok(snitchEv && snitchEv.amount === 4 && rv.snitches === 1 && r1.state === 'roam' && r1.cooldown > 15, 'após 1,1 s emite snitch (+4) e entra em cooldown');
+    // fuga de procurado (wanted 2 a 8 m) e comportamento dentro de casa
+    const r2 = rv.rivals[2];
+    r2.x = -18; r2.z = -61.8; r2.state = 'roam'; r2.timer = 0; r2.cooldown = 0;
+    rv.update(0.1, { px: -10, pz: -61.8, drop: { on: false, x: 0, z: 0 }, hasPackages: false, wanted: 2, heat: 40, indoor: true });
+    ok(r2.state === 'roam', 'indoor: rival não foge nem dedura');
+    r2.x = -18; r2.state = 'roam'; r2.timer = 0;
+    rv.update(0.1, { px: -10, pz: -61.8, drop: { on: false, x: 0, z: 0 }, hasPackages: false, wanted: 2, heat: 40, indoor: false });
+    ok(r2.state === 'flee' && r2.mark.isEnabled(), 'jogador procurado (wanted 2) perto: rival foge');
+    const fx2 = r2.x;
+    rv.update(0.1, { px: -10, pz: -61.8, drop: { on: false, x: 0, z: 0 }, hasPackages: false, wanted: 2, heat: 40, indoor: false });
+    ok(r2.x < fx2 && r2.speed > r2.baseSpeed, 'em fuga o rival corre para longe do jogador');
+    // desligar rivais
+    rv.setEnabled(false);
+    ok(rv.enabled === false && rv.rivals.every(r => !r.root.isEnabled()), 'setEnabled(false) esconde os rivais');
+    const frozenX = r2.x;
+    const evsOff = rv.update(0.1, { px: -10, pz: -61.8, drop: { on: true, x: r0.x, z: r0.z }, hasPackages: true, wanted: 2, heat: 40, indoor: false });
+    ok(evsOff.length === 0 && r2.x === frozenX, 'rivais desligados não se movem nem emitem eventos');
+    rv.setEnabled(true);
+    ok(rv.enabled === true && rv.rivals.every(r => r.root.isEnabled()), 'setEnabled(true) reabilita rivais');
+  } catch (e) { ok(false, 'M4 rivais: ' + errMsg(e)); }
+
+  section('M4 — mãos visíveis: preparo manual e entrega');
+  try {
+    const { CraftHands, HandsUI, getHandsUI, DELIVERY_MS } = await import('../src/ui/hands.js');
+    const { APPS: APPS_M4 } = await import('../src/ui/apps.js');
+    ok(DELIVERY_MS === 1600, 'duração padrão da entrega 1600 ms');
+    const ch = new CraftHands();
+    ch.start();
+    let lastRes = null;
+    for (let i = 0; i < 3; i++) {
+      const z = ch.zoneFor(i);
+      lastRes = ch.tap(z.start + z.width / 2);
+      if (i < 2) ok(lastRes.hit && lastRes.score === 100 && !lastRes.done && ch.active, 'marca certeira ' + (i + 1) + ': 100% e continua');
+    }
+    ok(lastRes && lastRes.hit && lastRes.done && lastRes.quality === 100 && ch.done && !ch.active && ch.stage === 3, '3 marcas certeiras concluem com qualidade 100');
+    const chMiss = new CraftHands();
+    chMiss.start();
+    const miss = chMiss.tap(0);
+    ok(!miss.hit && miss.score >= 15 && miss.score < 100 && chMiss.scores[0] === miss.score, 'marca fora da faixa pontua menos (15..99)');
+    ok(chMiss.tap(-5).ignored !== true && chMiss.stage === 2, 'tap limita posição a 0..1 e avança etapa');
+    const chNo = new CraftHands();
+    ok(chNo.tap(0.5).ignored === true, 'tap ignorado quando inativo');
+
+    const spyH = makeAudioSpy();
+    const hands = getHandsUI(spyH);
+    ok(hands instanceof HandsUI && getHandsUI(spyH) === hands && !!hands.root && !!hands.deliverEl && !!hands.craftEl, 'getHandsUI devolve singleton com overlay DOM');
+    // preparo manual completo pelo app Encomendas
+    const sH = new GameState();
+    const toastsH = [];
+    const ctxH = { state: sH, audio: spyH, actions: { toast: (t, o) => toastsH.push({ text: t, opts: o }) } };
+    const hostH = document.createElement('div');
+    const appH = APPS_M4.orders.create(hostH, ctxH);
+    findBtn(hostH, /COMPRAR LOTE/).click();
+    const mBtn = findBtn(hostH, /PREPARO MANUAL/);
+    ok(!!mBtn && !mBtn.disabled && sH.data.stock.insumos === 12, 'botão PREPARO MANUAL (mãos) habilitado com insumos');
+    mBtn.click();
+    ok(appH._isManual() === true && hands.craftActive === true && !hands.root.classList.contains('hidden') && !hands.craftEl.classList.contains('hidden'), 'preparo manual abre a faixa verde com as mãos');
+    ok(hostH.textContent.includes('PREPARO MANUAL EM ANDAMENTO') && pending.size === 1, 'app mostra "em andamento" e animação do marcador ativa');
+    for (let i = 0; i < 3; i++) {
+      const z = hands.craft.zoneFor(i);
+      hands.tapCraft(z.start + z.width / 2);
+    }
+    ok(appH._isManual() === false && hands.craftActive === false && hands.root.classList.contains('hidden') && pending.size === 0, '3 marcas fecham o preparo manual e limpam timer/overlay');
+    ok(sH.data.stock.insumos === 0 && sH.data.stock.pacotes === 6 && Math.round(sH.avgQuality()) === 100 && sH.flag('packedOnce') === true, 'lote manual: -12 insumos, +6 pacotes, qualidade 100%');
+    ok(spyH.count('packOk') === 3 && spyH.count('packDone') === 1 && toastsH.some(t => /Lote selado: \+6 pacotes/.test(t.text)), 'sons packOk/packDone e toast do lote manual');
+    // cancelar pelo destroy do app
+    sH.data.stock.insumos = 12;
+    appH.update();
+    findBtn(hostH, /PREPARO MANUAL/).click();
+    ok(appH._isManual() === true && pending.size === 1, 'segundo preparo manual inicia');
+    appH.destroy();
+    ok(appH._isManual() === false && hands.craftActive === false && pending.size === 0 && hands.root.classList.contains('hidden'), 'destroy do app cancela preparo manual e limpa timer');
+    // entrega pelas mãos
+    let delivered = 0;
+    const okDel = hands.playDelivery({ client: 'Mercado do Bairro', pay: 60, duration: 5, onDone: () => { delivered++; } });
+    ok(okDel === true && hands.delivering === true && !hands.root.classList.contains('hidden') && !hands.deliverEl.classList.contains('hidden'), 'playDelivery mostra mãos + pacote');
+    ok((hands.root.querySelector('#handsCaption') || {}).textContent === 'ENTREGANDO PARA MERCADO DO BAIRRO…', 'legenda da entrega mostra o cliente');
+    const conc = hands.playDelivery({ client: 'Outro', pay: 10, duration: 5, onDone: () => {} });
+    ok(conc === false, 'segunda entrega concorrente é recusada');
+    hands._finishDelivery();
+    ok(delivered === 1 && hands.delivering === false && hands.root.classList.contains('hidden'), 'fim da entrega chama callback e esconde overlay');
+    hands._finishDelivery();
+    ok(delivered === 1, 'callback de entrega não repete');
+    hands.playDelivery({ client: 'Correios', pay: 20, duration: 50, onDone: () => { delivered++; } });
+    hands.cancel();
+    ok(!hands.delivering && hands.root.classList.contains('hidden') && delivered === 2 && pending.size === 0, 'cancel encerra entrega em andamento');
+    hands.destroy();
+  } catch (e) { ok(false, 'M4 mãos: ' + errMsg(e)); }
+
+  section('M4 — TV com canais, geladeira grátis e HUD em tela cheia');
+  try {
+    const { Hud: HudM4 } = await import('../src/ui/hud.js');
+    ok(Array.isArray(mats.tvChannels) && mats.tvChannels.length === 3, '3 canais de TV no material');
+    mats.setTv(true, 1);
+    ok(mats.tvChannel === 1 && mats.getTvChannelName() === mats.tvChannels[1] && mats.tvMat.emissiveTexture === mats.tvOn, 'setTv(true, 1) sintoniza o canal 1');
+    mats.setTv(true, 2);
+    ok(/CINEMA/.test(mats.getTvChannelName()) && mats.getTvChannelName() === mats.tvChannels[2], 'canal 2 é o de cinema');
+    mats.setTv(true, 7);
+    ok(mats.tvChannel === 1, 'canal fora da faixa dá a volta (7 → 1)');
+    mats.setTv(false, 0);
+    ok(mats.tvMat.emissiveTexture === mats.tvOff, 'setTv(false) volta para a tela desligada');
+    ok(apt.interactables.some(i => i.id === 'fridge') && apt.interactables.some(i => i.id === 'tv') && apt.interactables.some(i => i.id === 'bed'), 'apartamento tem interativos fridge, tv e bed');
+    const sFridge = new GameState();
+    sFridge.data.hunger = 30;
+    const moneyBeforeF = sFridge.data.player.money;
+    const rF = sFridge.eatFood('cafe', { price: 0, place: 'Geladeira do Apartamento 04' });
+    ok(rF.ok && rF.hunger === 44 && sFridge.data.player.money === moneyBeforeF && sFridge.data.stats.meals === 1 && sFridge.data.transactions[0].label === 'Geladeira do Apartamento 04 · Café preto', 'geladeira: café grátis sacia +14 sem gastar e registra o local');
+    ok(sFridge.data.flags.ateOnce === true && sFridge.data.transactions[0].amount === 0, 'comer da geladeira marca ateOnce com transação de R$ 0');
+    const fsBtn = mkId('button', 'btnFullscreen', hudRoot);
+    const hudM = new HudM4({ keyLabels: () => 'E' });
+    hudM.setFullscreen(true);
+    ok(fsBtn.classList.contains('active') && fsBtn.textContent === '⤡' && /Sair da tela cheia/.test(fsBtn.title), 'HUD em tela cheia: botão ativo e ícone de sair');
+    hudM.setFullscreen(false);
+    ok(!fsBtn.classList.contains('active') && fsBtn.textContent === '⛶' && /Tela cheia/.test(fsBtn.title), 'HUD fora da tela cheia: botão normal');
+    fsBtn.remove();
+  } catch (e) { ok(false, 'M4 TV/geladeira/HUD: ' + errMsg(e)); }
+
+  section('M4 — VANTA redesenhado: tela inicial por grupos, dock e botão de tela cheia');
+  try {
+    const { Computer } = await import('../src/ui/computer.js');
+    const homeEl = mkId('div', 'vantaHome', compRoot);
+    const groupsEl = mkId('div', 'vhomeGroups', homeEl);
+    const fullBtn = mkId('button', 'vantaFull', compRoot);
+    const sC = new GameState();
+    const spyC = makeAudioSpy();
+    const compC = new Computer({ state: sC, audio: spyC, onClose: () => {}, onOpen: () => {}, onSave: () => Promise.resolve(true), onOpenSettings: () => {} });
+    const hGroups = groupsEl.querySelectorAll('.vhome-group');
+    ok(hGroups.length === 3 && hGroups.map(g => g.dataset.homeGroup).join(',') === 'operacao,rede,sistema', 'tela inicial tem 3 grupos: operacao, rede, sistema');
+    ok(hGroups.every(g => !!g.querySelector('.vh-head') && !!g.querySelector('.vh-title') && !!g.querySelector('.vh-glyph')), 'cada grupo tem cabeçalho, glifo e título');
+    const hApps = groupsEl.querySelectorAll('.vh-app');
+    ok(hApps.length === 12 && hApps.every(b => b.dataset.homeApp && !!b.querySelector('.vh-a-ico') && !!b.querySelector('.vh-a-name') && !!b.querySelector('.vh-a-desc')), 'launcher lista 12 apps com ícone, nome e descrição');
+    const dockBtns = document.querySelectorAll('#vantaDock button');
+    ok(dockBtns.length === 14 && dockBtns[0].dataset.dock === 'home' && dockBtns[dockBtns.length - 1].dataset.dock === 'apps', 'dock: INÍCIO + 12 apps + APPS');
+    ok(/INÍCIO/.test(dockBtns[0].textContent) && dockBtns[dockBtns.length - 1].textContent === 'APPS', 'rótulos dos botões especiais do dock');
+    compC.open();
+    ok(compC.isOpen && compC.home === true && compRoot.classList.contains('home') && compRoot.classList.contains('has-windows') && compC.windows.has('terminal'), 'abrir mostra o launcher por cima do terminal');
+    groupsEl.querySelector('.vh-app[data-home-app="orders"]').click();
+    ok(compC.home === false && !compRoot.classList.contains('home') && compC.windows.has('orders') && compRoot.classList.contains('has-windows'), 'tocar em Encomendas no launcher abre o app e esconde o launcher');
+    document.querySelector('#vantaDock [data-dock="home"]').click();
+    ok(compC.home === true && compRoot.classList.contains('home') && compC.windows.has('orders'), 'botão INÍCIO volta ao launcher sem fechar as janelas');
+    document.querySelector('#vantaDock [data-dock="apps"]').click();
+    ok(compC.home === false && !compRoot.classList.contains('home') && compRoot.classList.contains('has-windows'), 'botão APPS mostra o desktop em grupos');
+    compC.syncFullscreen(true);
+    ok(fullBtn.textContent === '⤡' && fullBtn.classList.contains('active') && /Sair/.test(fullBtn.title), 'syncFullscreen(true) atualiza o botão do VANTA');
+    compC.syncFullscreen(false);
+    ok(fullBtn.textContent === '⛶' && !fullBtn.classList.contains('active'), 'syncFullscreen(false) restaura o botão do VANTA');
+    compC.close('exit');
+    homeEl.remove();
+    fullBtn.remove();
+    ok(!compC.isOpen && compC.windows.size === 0, 'fechar o VANTA limpa janelas e nós temporários');
+  } catch (e) { ok(false, 'M4 VANTA: ' + errMsg(e)); }
+
+  section('M4 — tela cheia: suporte, entrar/sair e observador');
+  try {
+    const fsMod = await import('../src/core/fullscreen.js');
+    const htmlEl = document.documentElement;
+    ok(fsMod.isFullscreen() === false && typeof fsMod.fullscreenSupported() === 'boolean', 'estado inicial de tela cheia seguro');
+    let changes = 0, lastChange = null;
+    const unsub = fsMod.onFullscreenChange((on) => { changes++; lastChange = on; });
+    let reqCalls = 0, exitCalls = 0;
+    htmlEl.requestFullscreen = () => { reqCalls++; document.fullscreenElement = htmlEl; document.dispatchEvent({ type: 'fullscreenchange' }); return Promise.resolve(); };
+    document.exitFullscreen = () => { exitCalls++; document.fullscreenElement = null; document.dispatchEvent({ type: 'fullscreenchange' }); return Promise.resolve(); };
+    ok(fsMod.fullscreenSupported() === true, 'fullscreenSupported detecta requestFullscreen');
+    const ent = await fsMod.enterFullscreen(htmlEl);
+    ok(ent === true && fsMod.isFullscreen() === true && document.fullscreenElement === htmlEl && reqCalls === 1 && changes === 1 && lastChange === true, 'enterFullscreen entra e notifica o observador');
+    const t1 = await fsMod.toggleFullscreen(htmlEl);
+    ok(t1 === false && fsMod.isFullscreen() === false && exitCalls === 1 && changes === 2 && lastChange === false, 'toggleFullscreen sai quando já está em tela cheia');
+    const t2 = await fsMod.toggleFullscreen(htmlEl);
+    ok(t2 === true && fsMod.isFullscreen() === true && changes === 3 && lastChange === true, 'toggleFullscreen entra quando não está');
+    const ex = await fsMod.exitFullscreen();
+    ok(ex === true && fsMod.isFullscreen() === false && changes === 4 && lastChange === false, 'exitFullscreen sai e notifica');
+    unsub();
+    await fsMod.enterFullscreen(htmlEl);
+    ok(changes === 4 && lastChange === false, 'cancelar inscrição para de notificar');
+    await fsMod.exitFullscreen();
+    delete htmlEl.requestFullscreen;
+    delete document.exitFullscreen;
+    document.fullscreenElement = null;
+    ok(fsMod.isFullscreen() === false && fsMod.fullscreenSupported() === false, 'sem API de tela cheia volta a ser no-op');
+  } catch (e) { ok(false, 'M4 tela cheia: ' + errMsg(e)); }
+
+  section('M4 — fiação do main, HTML e workflow do APK');
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const ROOT = path.resolve(__dirname, '..');
+    const mainSrc = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+    ok(['buildInteriors', 'new Rivals', 'getHandsUI', 'enterInterior', 'leaveInterior', 'openFridge', 'closeFridge', 'toggleFullscreen', 'onFullscreenChange', 'RIVAL_DEFS', 'INTERIOR_ROOMS', 'roadNameAt', 'clampToRoads', 'isInteriorRegion'].every(k => mainSrc.includes(k)), 'main.js integra interiores, rivais, mãos, geladeira, tela cheia e rota');
+    ok(/case 'deliver'/.test(mainSrc) && /playDelivery/.test(mainSrc) && /startCraft/.test(mainSrc) === false, 'main usa mãos na entrega e app usa no preparo manual');
+    const htmlM4 = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    ok(['btnFullscreen', 'vantaFull', 'vantaHome', 'vhomeGroups', 'fridgeModal', 'handsLayer'].every(id => htmlM4.includes('id="' + id + '"')), 'index.html contém os IDs M4 (tela cheia, VANTA, geladeira, mãos)');
+    ok(/#handsCraft|hands-craft/.test(htmlM4) && /hc-zone/.test(htmlM4) && /fridgeModal/.test(htmlM4) && /M4/.test(htmlM4), 'CSS/HTML M4 das mãos, geladeira e créditos');
+    const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/android.yml'), 'utf8');
+    ok(/applyImmersive/.test(wf) && /sensorLandscape/.test(wf) && /m4-build-/.test(wf) && /project-blackline-m4-debug\.apk/.test(wf), 'workflow M4: modo imersivo, paisagem, release m4-build-* e APK m4');
+  } catch (e) { ok(false, 'M4 fiação: ' + errMsg(e)); }
+
+  section('M4 — PWA, Capacitor e arquivos da versão 0.4.0');
   try {
     const fs = require('fs');
     const path = require('path');
     const ROOT = path.resolve(__dirname, '..');
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    ok(pkg.version === '0.3.0' && /M3/.test(pkg.description || ''), 'package.json na versão 0.3.0 com descrição M3');
+    ok(pkg.version === '0.4.0' && /M4/.test(pkg.description || ''), 'package.json na versão 0.4.0 com descrição M4');
     ok(!!(pkg.scripts && pkg.scripts.test && pkg.scripts['prepare:www'] && pkg.scripts['prepare:www'].includes('prepare-www.sh')), 'scripts test e prepare:www presentes');
     ok(['@capacitor/core', '@capacitor/cli', '@capacitor/android'].every(k => !!(pkg.devDependencies && pkg.devDependencies[k])), 'devDependencies do Capacitor declaradas');
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'));
@@ -2530,17 +2818,17 @@ function findBtn(root, re) {
     }
     ok((manifest.icons || []).length >= 4 && pngCount >= 3 && iconBad.length === 0, 'todos os ícones do manifest existem e os PNGs têm assinatura válida');
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-    ok(/rel="manifest"/.test(html) && html.includes('OS 1.0.0') && html.includes('v0.3.0'), 'index.html tem manifest, VANTA OS 1.0.0 e rodapé v0.3.0');
+    ok(/rel="manifest"/.test(html) && html.includes('OS 1.0.0') && html.includes('v0.4.0'), 'index.html tem manifest, VANTA OS 1.0.0 e rodapé v0.4.0');
     const htmlIds = ['hungerChip', 'fedChip', 'blockChip', 'minimap', 'minimapLabel', 'minimapEvent', 'serviceModal', 'photoFlash', 'rotate'];
     const missingIds = htmlIds.filter(id => !html.includes('id="' + id + '"'));
     ok(missingIds.length === 0, 'index.html contém os IDs M3 do HUD/minimapa/modais' + (missingIds.length ? ' (faltam: ' + missingIds.join(', ') + ')' : ''));
     const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    ok(sw.includes('blackline-m3-v0.3.0'), 'service worker usa cache blackline-m3-v0.3.0');
+    ok(sw.includes('blackline-m4-v0.4.0'), 'service worker usa cache blackline-m4-v0.4.0');
     const m = sw.match(/const SHELL\s*=\s*\[([\s\S]*?)\];/);
     const shell = m ? Array.from(m[1].matchAll(/'([^']+)'/g)).map(x => x[1]) : [];
     const missingShell = shell.filter(p => p !== './' && !fs.existsSync(path.join(ROOT, p)));
     ok(!!m && shell.length > 20 && missingShell.length === 0, 'todos os arquivos do SHELL do service worker existem' + (missingShell.length ? ' (faltam: ' + missingShell.join(', ') + ')' : ''));
-    ok(['src/data/m3.js', 'src/ui/minimap.js', 'src/world/crowd.js', 'src/world/feds.js', 'src/world/worldmap.js'].every(p => shell.includes(p)), 'SHELL inclui m3, minimapa, crowd, feds e worldmap');
+    ok(['src/data/m3.js', 'src/ui/minimap.js', 'src/world/crowd.js', 'src/world/feds.js', 'src/world/worldmap.js', 'src/core/fullscreen.js', 'src/data/roadnet.js', 'src/ui/hands.js', 'src/world/interiors.js', 'src/world/rivals.js'].every(p => shell.includes(p)), 'SHELL inclui M3 e os novos módulos M4');
     const cap = JSON.parse(fs.readFileSync(path.join(ROOT, 'capacitor.config.json'), 'utf8'));
     ok(cap.webDir === 'www' && cap.appId === 'com.vetka.blackline', 'capacitor.config.json: webDir www e appId com.vetka.blackline');
     const prepPath = path.join(ROOT, 'scripts', 'prepare-www.sh');

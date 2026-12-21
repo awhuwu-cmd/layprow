@@ -2,6 +2,7 @@
 import { $, show } from '../core/ui.js';
 import { APPS } from './apps.js';
 import { Terminal } from './terminal.js';
+import { toggleFullscreen, isFullscreen } from '../core/fullscreen.js';
 
 const THEME_COLORS = {
   ciano: '#7ee0ff',
@@ -18,9 +19,9 @@ const ORDER = ['terminal', 'browser', 'orders', 'suppliers', 'store', 'cameras',
 
 // Organização do desktop em grupos (janela/ícones continuam com funções óbvias, estilo desktop)
 const GROUPS = [
-  { id: 'operacao', title: 'OPERAÇÃO', apps: ['orders', 'suppliers', 'store', 'cameras'] },
-  { id: 'rede', title: 'REDE', apps: ['browser', 'messages'] },
-  { id: 'sistema', title: 'SISTEMA', apps: ['terminal', 'files', 'wallet', 'journal', 'monitor', 'settings'] }
+  { id: 'operacao', title: 'OPERAÇÃO', glyph: '▣', desc: 'Trabalho, lotes e entregas', apps: ['orders', 'suppliers', 'store', 'cameras'] },
+  { id: 'rede', title: 'REDE', glyph: '◈', desc: 'Rede NÓS e conversas', apps: ['browser', 'messages'] },
+  { id: 'sistema', title: 'SISTEMA', glyph: '>_', desc: 'Terminal, arquivos e ajustes', apps: ['terminal', 'files', 'wallet', 'journal', 'monitor', 'settings'] }
 ];
 const DESCS = {
   terminal: 'linha de comando', browser: 'rede NÓS e sites', orders: 'lotes e entregas',
@@ -48,8 +49,12 @@ export class Computer {
     this.statusEl = $('#vantaStatus');
     this.userEl = $('#vantaUser');
     this.clockEl = $('#vantaClock');
+    this.homeEl = $('#vantaHome');
+    this.homeGroupsEl = $('#vhomeGroups');
+    this.fullBtn = $('#vantaFull');
 
     this.isOpen = false;
+    this.home = true;
     this.windows = new Map();
     this.z = 10;
     this.seq = 0;
@@ -62,11 +67,19 @@ export class Computer {
     const exit = $('#vantaExit');
     if (exit) exit.addEventListener('click', () => this.close('exit'));
 
+    if (this.fullBtn) {
+      this.fullBtn.addEventListener('click', () => {
+        if (this.audio && this.audio.uiClick) this.audio.uiClick();
+        toggleFullscreen(document.documentElement);
+      });
+    }
+    this.syncFullscreen(isFullscreen());
+
     this._keyHandler = (e) => {
       if (!this.isOpen) return;
       if (e.key === 'Escape') {
-        // se uma janela está maximizada, ESC restaura antes de desligar
-        const maxWin = Array.from(this.windows.values()).find(w => w.geom && w.geom.max);
+        // se uma janela está maximizada, ESC restaura antes de desligar (na tela inicial, ESC desliga)
+        const maxWin = this.home ? null : Array.from(this.windows.values()).find(w => w.geom && w.geom.max);
         if (maxWin && maxWin.toggleMax) {
           e.preventDefault();
           e.stopPropagation();
@@ -84,7 +97,9 @@ export class Computer {
     if (!this.iconsEl || !this.dockEl) return;
     this.iconsEl.innerHTML = '';
     this.dockEl.innerHTML = '';
-    const badgeHtml = (id) => '<i class="badge" data-badge="' + id + '" style="position:absolute;top:3px;right:6px;min-width:14px;height:14px;border-radius:7px;background:#f6c453;color:#1a1206;font-style:normal;font-size:8px;line-height:14px;text-align:center;padding:0 3px;display:none"></i>';
+    if (this.homeGroupsEl) this.homeGroupsEl.innerHTML = '';
+    const badgeStyle = 'position:absolute;top:3px;right:6px;min-width:14px;height:14px;border-radius:7px;background:#f6c453;color:#1a1206;font-style:normal;font-size:8px;line-height:14px;text-align:center;padding:0 3px;display:none';
+    const badgeHtml = (id, style) => '<i class="badge" data-badge="' + id + '" style="' + (style || badgeStyle) + '"></i>';
     const makeIcon = (id) => {
       const def = DEFS[id];
       if (!def) return null;
@@ -99,7 +114,38 @@ export class Computer {
       ico.addEventListener('click', () => { if (this.audio) this.audio.uiClick(); this.openApp(id); });
       return ico;
     };
-    // grupos no desktop
+    // M4: tela inicial (launcher) em 3 grupos coloridos com botões grandes e legíveis
+    if (this.homeGroupsEl) {
+      for (const g of GROUPS) {
+        const card = document.createElement('section');
+        card.className = 'vhome-group g-' + g.id;
+        card.dataset.homeGroup = g.id;
+        const head = document.createElement('div');
+        head.className = 'vh-head';
+        head.innerHTML = '<span class="vh-glyph">' + (g.glyph || '◈') + '</span>' +
+          '<span class="vh-titles"><span class="vh-title">' + g.title + '</span><span class="vh-desc">' + (g.desc || '') + '</span></span>';
+        card.appendChild(head);
+        const list = document.createElement('div');
+        list.className = 'vh-list';
+        for (const id of g.apps) {
+          const def = DEFS[id];
+          if (!def) continue;
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'vh-app' + (id === 'terminal' || id === 'settings' ? ' p' : '');
+          b.dataset.homeApp = id;
+          b.title = def.title + ' — ' + (DESCS[id] || '');
+          b.innerHTML = '<span class="vh-a-ico">' + def.glyph + '</span>' +
+            '<span class="vh-a-txt"><span class="vh-a-name">' + def.title + '</span><span class="vh-a-desc">' + (DESCS[id] || '') + '</span></span>' +
+            badgeHtml(id);
+          b.addEventListener('click', () => { if (this.audio) this.audio.uiClick(); this.openApp(id); });
+          list.appendChild(b);
+        }
+        card.appendChild(list);
+        this.homeGroupsEl.appendChild(card);
+      }
+    }
+    // grupos no desktop (visão alternativa)
     for (const g of GROUPS) {
       const grp = document.createElement('div');
       grp.className = 'vgroup';
@@ -114,7 +160,14 @@ export class Computer {
       }
       this.iconsEl.appendChild(grp);
     }
-    // dock: todos os apps na ordem de uso
+    // dock: INÍCIO + todos os apps na ordem de uso + APPS (desktop em grupos)
+    const homeBtn = document.createElement('button');
+    homeBtn.type = 'button';
+    homeBtn.dataset.dock = 'home';
+    homeBtn.textContent = '⌂ INÍCIO';
+    homeBtn.title = 'Tela inicial do VANTA';
+    homeBtn.addEventListener('click', () => { if (this.audio) this.audio.uiClick(); this.showHome(true); });
+    this.dockEl.appendChild(homeBtn);
     for (const id of ORDER) {
       const def = DEFS[id];
       if (!def) continue;
@@ -126,7 +179,35 @@ export class Computer {
       db.addEventListener('click', () => { if (this.audio) this.audio.uiClick(); this.openApp(id); });
       this.dockEl.appendChild(db);
     }
+    const appsBtn = document.createElement('button');
+    appsBtn.type = 'button';
+    appsBtn.dataset.dock = 'apps';
+    appsBtn.textContent = 'APPS';
+    appsBtn.title = 'Ver todos os apps em grupos';
+    appsBtn.addEventListener('click', () => { if (this.audio) this.audio.uiClick(); this.showHome(false); });
+    this.dockEl.appendChild(appsBtn);
     this._refreshBadges();
+  }
+
+  // M4: tela inicial (launcher) ligada/desligada; janelas existentes são preservadas
+  showHome(on) {
+    this.home = !!on;
+    if (this.root) this.root.classList.toggle('home', this.home);
+  }
+
+  _syncView() {
+    if (!this.root) return;
+    this.root.classList.toggle('home', this.home);
+    this.root.classList.toggle('has-windows', this.windows.size > 0);
+  }
+
+  syncFullscreen(on) {
+    const active = !!on;
+    if (this.fullBtn) {
+      this.fullBtn.textContent = active ? '⤡' : '⛶';
+      this.fullBtn.title = active ? 'Sair da tela cheia' : 'Tela cheia';
+      this.fullBtn.classList.toggle('active', active);
+    }
   }
 
   _onState() {
@@ -203,6 +284,9 @@ export class Computer {
     document.addEventListener('keydown', this._keyHandler, true);
     this._applyLayout();
     this.openApp('terminal');
+    this.showHome(true);
+    this._syncView();
+    this.syncFullscreen(isFullscreen());
     this._refreshBadges();
     this.onOpen();
   }
@@ -217,19 +301,21 @@ export class Computer {
     this.windows.clear();
     if (this.windowsEl) this.windowsEl.innerHTML = '';
     show(this.root, false);
+    this._syncView();
     this.onClose(reason || 'exit');
   }
 
   _applyLayout() {
-    // em telas estreitas, esconde a coluna de ícones se a janela precisar de espaço
-    const w = window.innerWidth || 800;
-    if (this.iconsEl) this.iconsEl.style.display = w < 560 ? 'none' : '';
+    // M4: sem esconder ícones em telas estreitas — o launcher e o dock cuidam do espaço
+    if (this.iconsEl) this.iconsEl.style.display = '';
+    this._syncView();
   }
 
   openApp(id, options) {
     if (!this.isOpen) return null;
     const def = DEFS[id];
     if (!def) return null;
+    if (this.home) { this.showHome(false); }
 
     if (this.windows.has(id)) {
       const existing = this.windows.get(id);
@@ -255,6 +341,7 @@ export class Computer {
     win.el.remove();
     this.windows.delete(id);
     this._updateDockState();
+    this._syncView();
   }
 
   _updateDockState() {
@@ -413,6 +500,7 @@ export class Computer {
     if (this.audio && this.audio.windowOpen) this.audio.windowOpen();
     const win = { id, el, body, def, options: options || null, instance: null, z: this.z, geom, toggleMax, applyGeom };
     this.windows.set(id, win);
+    this._syncView();
 
     const ctx = {
       state: this.state,

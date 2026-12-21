@@ -1,8 +1,8 @@
 {
   "name": "project-blackline",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "PROJECT BLACKLINE — simulador de vida dupla em primeira pessoa (M3: 6 quadras, fome, fornecedores, loja, câmeras, banco fictício, federais, PWA/APK)",
+  "description": "PROJECT BLACKLINE — simulador de vida dupla em primeira pessoa (M4: bairro aberto com anel norte, tela cheia, VANTA redesenhado, mãos visíveis, Mercado e Correios visitáveis, rivais e carro em terceira pessoa)",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",

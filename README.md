@@ -1,11 +1,14 @@
-# PROJECT BLACKLINE — M3 (seis quadras, loja, fome e federal)
+# PROJECT BLACKLINE — M4 (bairro aberto, mãos, lojas visitáveis e rivais)
 
 Simulador de vida dupla em primeira pessoa, 3D, em português brasileiro.
 Você vive **lok3s** no Apartamento 04, na Rua 9: usa o **VANTA** (sistema
 operacional fictício dentro do jogo), compra lotes de fornecedores, prepara
 pacotes, publica anúncios na sua loja, despacha nos Correios, controla o
 **calor** antes que a viatura te alcance e tenta não chamar atenção da
-**federal** enquanto apaga registros no Banco Atlas fictício.
+**federal** enquanto apaga registros no Banco Atlas fictício. No M4 o bairro
+cresceu: dá para dirigir pelas ruas do **anel norte**, entrar no **Mercado** e
+nos **Correios**, preparar lotes com as **mãos à vista**, assistir TV, comer na
+geladeira e lidar com **rivais** que rondam a avenida.
 
 > Tudo é ficção: VANTA, VETKA, rede NÓS, VAZIO, CORVINA, MERIDIANO, Banco Atlas,
 > fornecedores, contratos, valores, VPN, câmeras e "sobrecargas" são mecânicas
@@ -34,26 +37,28 @@ instalar como PWA (manifest + service worker + ícones).
 
 ### PWA e APK
 
-- **PWA:** `manifest.webmanifest`, `sw.js` (cache `blackline-m3-v0.3.0`) e `icons/`
+- **PWA:** `manifest.webmanifest`, `sw.js` (cache `blackline-m4-v0.4.0`) e `icons/`
   estão prontos e são servidos junto com o jogo.
 - **Pasta `www/` do Capacitor:**
   ```sh
   sh scripts/prepare-www.sh     # ou: npm run prepare:www
   ```
   O bit de execução não persiste neste armazenamento; use `sh`/npm em vez de `./`.
-- **APK:** o APK de depuração foi gerado na nuvem pelo GitHub Actions do repositório
+- **APK:** o APK de depuração é gerado na nuvem pelo GitHub Actions do repositório
   [`awhuwu-cmd/layprow`](https://github.com/awhuwu-cmd/layprow) e publicado em
-  [Releases — `m3-build-2`](https://github.com/awhuwu-cmd/layprow/releases/tag/m3-build-2)
-  (~6,1 MB, `project-blackline-m3-debug.apk`). O workflow está em
-  `.github/workflows/android.yml`; ele não ocupa espaço no celular. Ainda **não foi
-  instalado/testado em aparelho real**. Passo a passo, bloqueios e checklist em
-  [`docs/APK.md`](docs/APK.md).
+  Releases (`m4-build-*` para o M4, com `project-blackline-m4-debug.apk`; o M3
+  continua em `m3-build-2`). O workflow está em `.github/workflows/android.yml`;
+  ele não ocupa espaço no celular e no M4 injeta **modo imersivo** (tela cheia,
+  barras escondidas, recorte de câmera) na `MainActivity`, além de
+  `sensorLandscape`. Ainda **não foi instalado/testado em aparelho real**. Passo a
+  passo, bloqueios e checklist em [`docs/APK.md`](docs/APK.md).
 
 > O agente não consegue ver a tela, ouvir o áudio nem tocar no aparelho neste
-> ambiente. O M3 foi validado por testes automáticos (ver "Testes"), não por
+> ambiente. O M4 foi validado por testes automáticos (ver "Testes"), não por
 > inspeção visual/áudio/toque em dispositivo real. Se alguma tela ou som falhar,
 > abra o console remoto (`chrome://inspect`) e envie a mensagem; `window.Blackline`
-> expõe estado, jogador, carro, mundo, feds, minimapa e `stats()`.
+> expõe estado, jogador, carro, mundo, interiores, rivais, mãos, feds, minimapa,
+> helpers de tela cheia/rota e `stats()`.
 
 ---
 
@@ -113,12 +118,56 @@ instalar como PWA (manifest + service worker + ícones).
 - **Estado v3:** saves v1/v2 são migrados automaticamente; chaves internas de
   save/DB continuam `blackline`.
 
-### Base M2 preservada
+---
+
+## O que mudou no M4
+
+- **Tela cheia / modo imersivo:** botão `⛶` no HUD (centro do topo) e no topo do
+  VANTA; o jogo tenta entrar em tela cheia + travar paisagem no gesto de
+  **NOVO JOGO/CONTINUAR** quando o navegador suporta (em WebView sem Fullscreen
+  API vira no-op). No APK, a `MainActivity` recebe `applyImmersive()` com
+  `IMMERSIVE_STICKY`, barras transparentes e `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`.
+- **VANTA redesenhado e mais legível:** fonte e alvos de toque maiores, tela
+  inicial **INÍCIO** com 3 grupos (OPERAÇÃO, REDE, SISTEMA) e botões grandes com
+  glifo, nome e descrição; dock com **⌂ INÍCIO + 12 apps + APPS**; janelas
+  continuam arrastáveis/redimensionáveis/maximizáveis.
+- **Preparo manual com as mãos:** no app Encomendas, **PREPARO MANUAL (mãos)**
+  abre uma faixa com marcador em movimento e 3 marcas na faixa verde; a qualidade
+  média define o lote como na selagem. A **entrega de pacote** também mostra as
+  mãos entregando o pacote (animação sobre o HUD, sem travar o jogo).
+- **Bairro maior e com curvas de verdade:** avenida Rua 9 ampliada para x ±176 e
+  **anel norte** (Rua 18 Oeste/Leste e Rua 21) com 4 cruzamentos e pistas
+  dirigíveis; o carro agora tem **câmera em terceira pessoa** (atrás do sedan,
+  com olhar livre) e já está disponível desde o início.
+- **Mercado e Correios visitáveis:** as fachadas na Rua 9 agora **entram** no
+  interior 3D (salas próprias com balcão, luzes, prateleiras/esteira e caixas).
+  Lá dentro, `E` no balcão abre o serviço (mercado/despacho) e `E` na porta ao
+  sul volta para a Rua 9. Polícia e federais não entram nos interiores.
+- **Apartamento mais vivo:** **geladeira** funcional (comida grátis, repõe a
+  saciedade sem gastar dinheiro) e **TV com 3 canais** (ligar/desligar e trocar
+  de canal com `E`).
+- **Rivais do bairro:** **Corvo**, **Vespa** e **Mula** circulam pela avenida e
+  pelo anel norte; podem mexer no ponto de entrega (roubo: +10 de calor),
+  dedurar quem carrega pacotes por perto (+4 de calor) e fogem de jogador
+  procurado. Aparecem no minimapa; dentro de casa/lojas não agem.
+- **NPCs e polícia mais espertos:** 12 carros e 12 pedestres (avenida + anel
+  norte), carros freiam por obstáculos e pelo jogador, pedestres se assustam com
+  velocidade/sirene; a viatura ganhou 3 unidades de apoio, perseguição por rota
+  com curvas, interceptação em nível alto e patrulha pela avenida e pelo anel.
+- **HUD/minimapa:** chip de via atual (Rua 9, Rua 18, Rua 21), nomes de blocos e
+  interiores, minimapa desenha as novas ruas, todas as viaturas, rivais e
+  jogador; botão de tela cheia.
+- **Versão:** `v0.4.0` / M4, service worker `blackline-m4-v0.4.0`, novos módulos
+  `roadnet.js`, `interiors.js`, `rivals.js`, `hands.js` e `fullscreen.js`;
+  chaves de save/banco continuam `blackline` e a base M2/M3 foi preservada.
+
+### Base M2/M3 preservada
 
 Mundo contínuo sem carregamento, porta funcional, pulo e joystick flutuante,
 encomendas com selagem, rede NÓS com feed/mercado VPN/sites rivais VAZIO,
 CORVINA e MERIDIANO, mini-game de sobrecarga, calor/procurado, ciclo dia/noite,
-chuva, áudio sintetizado, pausa, ajustes e save continuam funcionando.
+chuva, áudio sintetizado, pausa, ajustes e save continuam funcionando — junto
+com os sistemas M3 (fome, fornecedores, loja, câmeras, Banco Atlas e federais).
 
 ---
 
@@ -158,10 +207,12 @@ nova; `Esc` cancela; conflito troca as teclas). No carro, `Espaço` não pula e
 
 ### Computador (VANTA)
 - Abre com `E` perto do computador. `Esc` (ou **DESLIGAR**) fecha; se houver
-  janela maximizada, o primeiro `Esc` restaura a janela.
-- Desktop em 3 grupos: **OPERAÇÃO** (Encomendas, Fornecedores, Minha Loja,
-  Central de Câmeras), **REDE** (Navegador, Mensagens) e **SISTEMA** (Terminal,
-  Arquivos, Carteira, Diário, Monitor, Ajustes). Dock com os 12 atalhos.
+  janela maximizada, o primeiro `Esc` restaura a janela. O botão `⛶` no topo
+  alterna tela cheia.
+- Tela inicial **INÍCIO** com 3 grupos clicáveis: **OPERAÇÃO** (Encomendas,
+  Fornecedores, Minha Loja, Central de Câmeras), **REDE** (Navegador, Mensagens)
+  e **SISTEMA** (Terminal, Arquivos, Carteira, Diário, Monitor, Ajustes). O dock
+  tem **⌂ INÍCIO**, os 12 apps e **APPS** (visão em grupos do desktop).
 - Janelas: arraste pela barra de título; redimensione pelo canto inferior
   direito; maximize/restaure pelo botão, duplo toque/clique no título ou `Esc`.
 - Terminal (VANTA OS 1.0.0): `help`, `ls`, `cd`, `pwd`, `cat`, `tree`, `open`,
@@ -177,7 +228,7 @@ nova; `Esc` cancela; conflito troca as teclas). No carro, `Espaço` não pula e
 
 ---
 
-## Cadeia de objetivos (M2 + M3)
+## Cadeia de objetivos (M2 + M3 + M4)
 
 O HUD mostra o objetivo atual; o Diário repete a lista. Os passos M2 continuam
 válidos (ligar o PC, ler/responder Íris, pagar aluguel, abrir a rede NÓS, sair,
@@ -201,21 +252,26 @@ o fluxo de negócio ganha:
     4 = cerco na porta do apto. Dormir/ficar no apto não prende, mas o cerco
     espera na porta.
 
-Extras M2/M3: cama, sofá, TV, luz do teto, geladeira, janela, computador,
-oficina (guincho R$ 40), lanchonete, mercado, EPI & Tech, Correios, minimapa,
-chuva, carros e pedestres NPC, eventos do bairro e chuva.
+Extras M2/M3/M4: cama, sofá, **TV com 3 canais**, luz do teto, **geladeira
+grátis**, janela, computador, oficina (guincho R$ 40), lanchonete, mercado,
+EPI & Tech, Correios (com interiores visitáveis de Mercado e Correios), minimapa
+com anel norte, chuva, carros e pedestres NPC, eventos do bairro, rivais e
+preparo manual com as mãos.
 
 ---
 
-## Sistemas M3
+## Sistemas M3 (base preservada no M4)
 
 ### Mundo, chunks e POIs
-- Limites do mundo: `x` de −150 a 150; `z` de −19,2 a 11,0. Streaming por chunks
-  de 50 m: Q1 Oficina (−150..−100), Q2 Correios (−100..−50), Q3 Mercado
+- Limites M4: `x` de −176 a 176; `z` de −80,0 a 11,0 (avenida Rua 9 em |z| ≤ 7,
+  Rua 18 em x ∈ [−97,−83] ∪ [83,97] e z ∈ [−77,−7], Rua 21 em z ∈ [−77,−63]).
+  O asfalto fica em y=0 e calçadas/quadras/interiores em y=0,04. Streaming por
+  chunks de 50 m: Q1 Oficina (−150..−100), Q2 Correios (−100..−50), Q3 Mercado
   (−50..0), Q4 Apto 04 (0..50, sempre ativa), Q5 Clube (50..100), Q6 Posto
   (100..150). Chunk é ativado quando `|x − centro| ≤ 62`.
 - POIs interativos: Oficina Rua 9 (−122, −9,4), Correios (−70, −9,4), Mercado
   do Bairro (−36, −9,4), Lanchonete 24H (−18, 9,4), EPI & Tech (24, 9,4).
+  Mercado e Correios entram para salas internas próprias (x=∓60, z=130).
 - Câmeras de rota: 6 postes com LED vermelho (ligada) ou verde (desligada) nas
   quadras 1–6; `street.setCameraOff(id, bool)` troca o LED e o app Central de
   Câmeras mantém o estado até `minutos + 120`.
@@ -293,9 +349,10 @@ chuva, carros e pedestres NPC, eventos do bairro e chuva.
 7. Invadir o banco (expurgo) e falhar.
 
 ### Polícia e federais
-- Viatura: patrulha em loop por x ±146 m, acelera/freia, antecipa o alvo em
-  0,35 s, captura a 2,4 m (a pé) ou 3,4 m (no carro), desiste dentro do apto,
-  aplica cooldown de 5 s e usa giroflex de 3 fases.
+- Viatura: patrulha em loop pela avenida (±166 m) e, com 3 unidades de apoio,
+  também pelo anel norte; acelera/freia, antecipa o alvo em 0,35 s, captura a
+  2,4 m (a pé) ou 3,4 m (no carro), desiste dentro do apto/lojas, aplica
+  cooldown de 5 s e usa giroflex de 3 fases.
 - Federais (`src/world/feds.js`): SUV + 4 agentes. Estágio 0–1 escondidos;
   estágio 2 observam em postos; estágio 3 perseguem na rua; estágio 4 cercam a
   porta do apto 04. Dentro do apartamento não prendem. Ao interceptar:
@@ -322,63 +379,129 @@ chuva, carros e pedestres NPC, eventos do bairro e chuva.
 
 ---
 
+## Sistemas M4
+
+### Rede viária e carro
+- `src/data/roadnet.js` concentra tudo: `ROADS` (avenida + 3 trechos do anel),
+  `INTERSECTIONS` (−90,0), (90,0), (−90,−70), (90,−70), `NORTH_LOOP`,
+  `NORTH_LOOP_REV`, `AVENUE_LOOP`, `isAsphalt`, `clampToRoads`, `lineOnRoads`,
+  `routeVia`, `roadNameAt` e `nearestIntersection`.
+- O sedan anda com `clampToRoads` (pista da avenida em x ±174 e z ±5,95; Rua 18
+  em x ∈ [−95,95,−84,05] ∪ [84,05,95,95]; Rua 21 em z ∈ [−75,95,−64,05]).
+  A câmera é em terceira pessoa: 6,2 m atrás, 2,7 m de altura, orbitando com o
+  olhar livre (limites ±1,35 rad horizontal e ±0,55 rad vertical).
+- Polícia e trânsito usam `lineOnRoads`/`routeVia`; carros NPC freiam por
+  carros/pedestres à frente e o jogador; pedestres fogem de sirene/velocidade.
+
+### Interiores visitáveis
+- **Mercado do Bairro** (spawn −60, 134,5) e **Correios** (60, 134,5): salas 3D
+  em coordenadas próprias com paredes, letreiro neon, balcão, móveis, 2 luzes
+  cada e colisores. A fachada `poi_market`/`poi_correios` na Rua 9 chama
+  `enterInterior`, troca os limites do jogador para a sala e teletransporta;
+  sair pelo balcão/porta (`int_exit_*`) devolve para a Rua 9 e restaura os
+  limites do mundo. Entrar/sair toca `door`, mostra toast e atualiza a região.
+- Interativos: `int_service_market` (abre o serviço do mercado),
+  `int_service_correios` (despacho) e as duas saídas `int_exit_*`.
+
+### Mãos visíveis
+- `src/ui/hands.js`: `CraftHands` (lógica pura: 3 etapas, zona verde com
+  `start`/`width`, pontuação 100 dentro e 15–99 fora, qualidade média) e
+  `HandsUI` (overlay `#handsLayer`, z-index 68).
+- No app Encomendas, **PREPARO MANUAL (mãos)** inicia `startCraft` com marcador
+  animado (`setInterval` 30 ms) e botão **MARCAR**; 3 marcas concluem o lote e
+  chamam o mesmo `finishPack` da selagem. Cancelar ou fechar o app limpa o timer.
+- `playDelivery` mostra mãos + pacote + legenda por 1,6 s e chama `onDone`; a
+  entrega no mundo usa essa animação (com fallback imediato se não houver DOM).
+
+### Rivais do bairro
+- `RIVAL_DEFS`: **Corvo** (x −34, z −8,7), **Vespa** (42, 8,7) e **Mula**
+  (−18, −61,8), cada um com faixa/cor e marcador que acende quando age.
+- Com ponto de entrega ativo a até 3,3 m, o rival fica 2,4 s mexendo (`deal`) e
+  emite `steal` (+10 de calor, +1 toque de sirene/alerta e toast). Com pacotes a
+  até 6,5 m e fora do raio de fuga, fica 1,1 s (`snitch`) e emite `snitch`
+  (+4 de calor). Jogador procurado (nível ≥ 2) a até 10 m ou alguém a até 5,2 m
+  faz o rival fugir (`flee`, 2,6 s, velocidade ×2,15). `indoor` (apto, lojas,
+  VANTA aberto) bloqueia ações; cooldowns de 24 s (roubo) e 20 s (dedurada).
+
+### Apartamento: TV e geladeira
+- **TV:** `E` alterna desligada → canal 0 (`CANAL NÓS · 24H`) → canal 1
+  (`CLIMA`) → canal 2 (`CINEMA`) → desligada. O canal fica salvo em
+  `state.data.tvChannel` e `mats.setTv(on, ch)` redesenha a textura dinâmica.
+- **Geladeira:** `E` abre o modal `#fridgeModal` com Café, Lanche, Marmita e
+  Cesta por R$ 0 (`state.eatFood(id, { price: 0, place: 'Geladeira do
+  Apartamento 04' })`), sem gastar dinheiro; `Esc`/×/fundo fecham.
+
+### Tela cheia e HUD
+- `src/core/fullscreen.js`: `fullscreenSupported`, `isFullscreen`,
+  `enterFullscreen`, `exitFullscreen`, `toggleFullscreen`, `onFullscreenChange`
+  (retorna função para cancelar). Tenta `requestFullscreen({ navigationUI:
+  'hide' })` e `screen.orientation.lock('landscape')`; tudo null-safe.
+- Botões `#btnFullscreen` (HUD) e `#vantaFull` (VANTA) mostram `⛶`/`⤡` e classe
+  `.active`; `hud.setFullscreen(on)` e `computer.syncFullscreen(on)` mantêm o
+  estado. O modo imersivo nativo fica no patch do workflow Android.
+
 ## Estrutura do projeto
 
 ```
 project-blackline/
-├── index.html            shell: canvas, menu, HUD M3, pausa, ajustes, VANTA, serviço, CSS
+├── index.html            shell: canvas, menu, HUD, pausa, ajustes, VANTA, serviço, geladeira, mãos, CSS M4
 ├── manifest.webmanifest  metadados PWA (paisagem, fullscreen, pt-BR, ícones)
-├── sw.js                 service worker offline (cache blackline-m3-v0.3.0)
+├── sw.js                 service worker offline (cache blackline-m4-v0.4.0)
 ├── icons/                ícones SVG/PNG do PWA
 ├── capacitor.config.json configuração Capacitor (webDir www)
 ├── vendor/babylon.js     Babylon.js 9.40.0 (UMD, Apache-2.0)
 ├── scripts/
 │   └── prepare-www.sh    monta www/ para o Capacitor (rodar com sh)
 ├── src/
-│   ├── main.js           orquestrador: boot → menu → campanha, loop, interação, M3, save
+│   ├── main.js           orquestrador: boot → menu → campanha, loop, interação, M3/M4, save
 │   ├── core/
-│   │   ├── config.js     constantes, padrões, qualidades, teclas (v0.3.0/M3)
+│   │   ├── config.js     constantes, padrões, qualidades, teclas (v0.4.0/M4)
+│   │   ├── fullscreen.js tela cheia + paisagem (null-safe, observador)
 │   │   ├── state.js      GameState v3 + migração + IndexedDB/localStorage + regras M2/M3
 │   │   ├── input.js      teclado/mouse/pointer lock + toque (inclui pulo)
-│   │   ├── audio.js      AudioEngine (Web Audio, sons M1 + M2 sintetizados)
+│   │   ├── audio.js      AudioEngine (Web Audio, sons M1 + M2/M4 sintetizados)
 │   │   ├── time.js       DayNight (céu, luz, névoa, relógio, fases)
 │   │   └── ui.js         helpers de DOM, toast, fade, formatação
 │   ├── data/
+│   │   ├── roadnet.js    M4: avenida, anel norte, cruzamentos, asfalto, rota e nomes das ruas
 │   │   ├── m3.js         quadras, POIs, câmeras, comida, EPI, fornecedores, eventos, risco federal
 │   │   ├── fs.js         sistema de arquivos fictício (/home/lok3s)
 │   │   ├── messages.js   conversas, feed e mercado
 │   │   └── network.js    catálogo de estoque, VPN, sites rivais e pontos de entrega
 │   ├── world/
-│   │   ├── worldmap.js   limites, spawns, região, altura do chão e quadras
+│   │   ├── worldmap.js   limites ±176/anel norte, spawns, região (apto/lojas/rua), chão e quadras
 │   │   ├── materials.js  texturas procedurais e materiais compartilhados
 │   │   ├── apartment.js  Apartamento 04 (embutido em z=-15,25) com 8 interativos
-│   │   ├── street.js     Rua 9 em 6 chunks, POIs, câmeras, streaming, chuva, porta, marcador
-│   │   ├── crowd.js      8 carros e 8 pedestres NPC (loop e animação simples)
-│   │   ├── vehicle.js    sedan preto + física arcade ajustada
-│   │   ├── police.js     viatura: patrulha estendida, perseguição, giroflex 3 fases, captura
+│   │   ├── street.js     Rua 9 em chunks, POIs, câmeras, streaming, chuva, porta, marcador
+│   │   ├── interiors.js  M4: salas visitáveis do Mercado e dos Correios
+│   │   ├── rivals.js     M4: Corvo, Vespa e Mula (roubo, dedurada, fuga)
+│   │   ├── crowd.js      12 carros e 12 pedestres NPC (avenida + anel norte, freada/fuga)
+│   │   ├── vehicle.js    sedan preto + física arcade + clamp na rede viária
+│   │   ├── police.js     viatura + 3 apoios: patrulha avenida/anel, rota, giroflex 3 fases, captura
 │   │   ├── feds.js       SUV + 4 agentes federais (observar/perseguir/cercar)
-│   │   └── player.js     jogador em 1ª pessoa, pulo, colisão, região, ritmo e carro
+│   │   └── player.js     jogador em 1ª pessoa, pulo, colisão, região, ritmo e câmera 3ª pessoa do carro
 │   └── ui/
 │       ├── menu.js       menu principal, pausa e boot
-│       ├── hud.js        HUD: relógio, calor, fome, federal, quadra, modo, objetivo
+│       ├── hud.js        HUD: relógio, calor, fome, federal, quadra/via, modo, objetivo, tela cheia
+│       ├── hands.js      M4: preparo manual (CraftHands) e mãos de entrega (HandsUI)
 │       ├── minimap.js    minimapa semi-transparente e suavizado
 │       ├── touch.js      joystick flutuante + botões de toque
 │       ├── settings.js   painel de configurações
 │       ├── terminal.js   terminal do VANTA (lok3s@vanta, VANTA OS 1.0.0)
-│       ├── apps.js       apps do VANTA: M2 + Fornecedores, Minha Loja, Câmeras, Mercado Bairro, Banco Atlas
-│       └── computer.js   desktop em 3 grupos, 12 ícones, badges e janelas
+│       ├── apps.js       apps do VANTA: M2/M3 + preparo manual com mãos em Encomendas
+│       └── computer.js   VANTA M4: launcher INÍCIO por grupos, dock 14 botões, janelas, badges
 ├── tests/
-│   ├── smoke.cjs         suíte headless M3 (Node + NullEngine + shim DOM)
+│   ├── smoke.cjs         suíte headless M4 (Node + NullEngine + shim DOM)
 │   └── dom-shim.cjs      DOM mínimo para testar apps/janelas sem navegador
 ├── docs/                 ARQUITETURA.md, ROADMAP.md, ASSETS.md, PERFORMANCE.md, APK.md
-├── package.json          versão 0.3.0 + scripts (teste, prepare:www, Capacitor)
+├── package.json          versão 0.4.0 + scripts (teste, prepare:www, Capacitor)
 ├── vite.config.js        configuração preparada para migração futura
 └── tsconfig.json         configuração preparada para TypeScript
 ```
 
 Observação honesta sobre a stack: o plano original previa TypeScript + Vite +
 Capacitor com build npm. Neste ambiente não há `npm`, Vite, TypeScript, JDK nem
-Android SDK. Por isso o M3 roda **sem build** (JavaScript ESM + Babylon UMD); os
+Android SDK. Por isso o M4 roda **sem build** (JavaScript ESM + Babylon UMD); os
 arquivos de configuração e o scaffold Capacitor ficam prontos para a migração.
 
 ---
@@ -409,12 +532,19 @@ base M2:
   raios, cooldown, giroflex de 3 fases, reset);
 - apps Fornecedores, Minha Loja, Central de Câmeras, Mercado Bairro e Banco Atlas;
 - terminal M3, desktop em grupos/badges, PWA/manifest/sw/capacitor/scripts;
-- render headless com apartamento e rua habilitados juntos e descarte limpo.
+- M4: rede viária/anel norte/cruzamentos/rotas/nomes, limites ±176, interiores
+  (construção, interativos, luzes, limites e enable), rivais (roam, roubo,
+  dedurada, fuga, indoor, cooldown, desligar), mãos (CraftHands, preparo manual
+  via Encomendas, cancelamento, entrega e singleton), TV com 3 canais,
+  geladeira grátis, HUD/botões de tela cheia, API de fullscreen com mock,
+  VANTA redesenhado (launcher, 12 apps, dock 14) e fiação do main/HTML/workflow;
+- render headless com apartamento, rua, interiores e rivais habilitados e descarte limpo.
 
-Último resultado: **1025 passaram, 0 falharam** (`node tests/smoke.cjs`).
+Último resultado: **1124 passaram, 0 falharam** (`node tests/smoke.cjs`).
 
 O que os testes **não** cobrem: renderização visual em GPU/WebView, aparência dos
-modelos, skins/animações dos federais, layout real em telas pequenas, áudio em
+modelos e das novas telas do VANTA, skins/animações dos federais/rivais, layout
+real em telas pequenas, animações CSS das mãos, modo imersivo nativo, áudio em
 aparelho físico, pointer lock, toque multitoque real, desempenho em celular e a
 instalação/execução de um APK. Isso precisa ser conferido no aparelho.
 
@@ -422,11 +552,11 @@ instalação/execução de um APK. Isso precisa ser conferido no aparelho.
 
 ## Limites conhecidos e próximos passos
 
-- **APK:** debug gerado pelo GitHub Actions (`m3-build-2`); release assinado ainda não; veja `docs/APK.md`.
+- **APK:** debug gerado pelo GitHub Actions (`m4-build-*` para o M4; `m3-build-2` para o M3); build assinado de produção ainda não; veja `docs/APK.md`.
 - **Sem verificação em aparelho real** nesta etapa (visual, áudio, toque, WebView).
-- Ainda não há rotinas de NPC por horário, pathfinding, trânsito com faixas
-  completo, interiores de comércio, facções, investigação narrativa ou finais
-  múltiplos — estão no roadmap (M4+).
+- Ainda não há rotinas de NPC por horário, pathfinding completo, trânsito com
+  semáforos/faixas completos, mais interiores, facções, investigação narrativa
+  ou finais múltiplos — estão no roadmap (M5+).
 - O áudio é 100% sintetizado; não há arquivos de música ou efeitos gravados.
 - O código continua em JavaScript ESM sem bundler; TypeScript/Vite permanecem
   preparados para uma migração futura.

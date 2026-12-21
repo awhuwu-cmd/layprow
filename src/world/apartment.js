@@ -31,6 +31,15 @@ export function buildApartment(scene, mats, opts) {
   ceiling.shadowMaxZ = 14;
   lights.ceiling = ceiling;
 
+  // M4: luz de preenchimento no centro do teto — garante que a lâmpada ilumine o quarto todo
+  // mesmo com muitas luzes na cena (PointLight suave, sem sombra).
+  const ceilingFill = new BABYLON.PointLight('aptCeilingFill', new BABYLON.Vector3(0.4 + ox, 2.35 + oy, 0.2 + oz), scene);
+  ceilingFill.diffuse = new BABYLON.Color3(1, 0.82, 0.6);
+  ceilingFill.specular = new BABYLON.Color3(0.25, 0.2, 0.16);
+  ceilingFill.intensity = 0.62;
+  ceilingFill.range = 11;
+  lights.ceilingFill = ceilingFill;
+
   const shadowGen = opts.shadows ? new BABYLON.ShadowGenerator(opts.shadowSize || 512, ceiling) : null;
   if (shadowGen) { shadowGen.bias = 0.003; shadowGen.normalBias = 0.02; }
 
@@ -267,9 +276,9 @@ export function buildApartment(scene, mats, opts) {
     { id: 'computer', label: 'Usar o computador', pos: P(2.85, 1.15, -2.7), radius: 2.35, key: 'E', region: 'apartment' },
     { id: 'door', label: 'Abrir a porta', pos: P(3.0, 1.2, 3.05), radius: 1.8, key: 'E', region: 'apartment' },
     { id: 'bed', label: 'Dormir até de manhã', pos: P(-3.05, 0.6, -1.0), radius: 1.65, key: 'E', region: 'apartment' },
-    { id: 'tv', label: 'Ligar/desligar a TV', pos: P(0.4, 1.1, 2.95), radius: 1.55, key: 'E', region: 'apartment' },
-    { id: 'lamp', label: 'Acender/apagar a luz', pos: P(2.25, 1.3, 3.3), radius: 1.35, key: 'E', region: 'apartment' },
-    { id: 'fridge', label: 'Abrir a geladeira', pos: P(-3.2, 1.1, 3.0), radius: 1.5, key: 'E', region: 'apartment' },
+    { id: 'tv', label: 'Ligar/desligar a TV', pos: P(0.4, 1.1, 2.9), radius: 1.85, key: 'E', region: 'apartment' },
+    { id: 'lamp', label: 'Acender/apagar a luz', pos: P(2.25, 1.3, 3.05), radius: 1.6, key: 'E', region: 'apartment' },
+    { id: 'fridge', label: 'Abrir a geladeira', pos: P(-3.1, 1.1, 2.95), radius: 1.75, key: 'E', region: 'apartment' },
     { id: 'sofa', label: 'Descansar no sofá (1 h)', pos: P(0.4, 0.78, 0.95), radius: 1.75, key: 'E', region: 'apartment' },
     { id: 'window', label: 'Olhar a cidade', pos: P(0.4, 1.5, -3.0), radius: 1.5, key: 'E', region: 'apartment' }
   );
@@ -283,16 +292,18 @@ export function buildApartment(scene, mats, opts) {
 
   function setLamp(on) {
     ceiling.intensity = on ? 0.95 : 0;
+    ceilingFill.intensity = on ? 0.62 : 0;
     mats.lampWarm.emissiveColor = on ? new BABYLON.Color3(1.0, 0.78, 0.48) : new BABYLON.Color3(0.08, 0.06, 0.04);
     mats.lampWarm2.emissiveColor = new BABYLON.Color3(1.0, 0.78, 0.48);
   }
-  function setTv(on) { mats.setTv(on); }
+  function setTv(on, channel) { mats.setTv(on, channel); }
   function setMonitor(on) { mats.setScreen(on); if (monitorLight) monitorLight.intensity = on ? 0.38 : 0.12; }
   function setDeskLamp(on) { deskLamp.intensity = on ? 0.5 : 0; mats.lampWarm2.emissiveColor = on ? new BABYLON.Color3(1.0, 0.78, 0.48) : new BABYLON.Color3(0.06, 0.05, 0.04); }
 
   function setEnabled(on) {
     root.setEnabled(!!on);
     ceiling.setEnabled(!!on);
+    ceilingFill.setEnabled(!!on);
     deskLamp.setEnabled(!!on);
     monitorLight.setEnabled(!!on);
   }

@@ -605,6 +605,165 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
   .svc-card{padding:8px 9px}
   .loja-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
 }
+
+/* ================= M4: VANTA REDESENHADO, TELA CHEIA, MÃOS, GELADEIRA ================= */
+/* botão de tela cheia no HUD (centro do topo, longe dos chips e do toque) */
+#btnFullscreen{position:absolute;left:50%;top:calc(10px + var(--safe-t));transform:translateX(-50%);z-index:22;pointer-events:auto;width:44px;height:44px;border-radius:13px;border:1px solid rgba(126,224,255,.34);background:rgba(6,10,18,.74);color:#dff2ff;font-size:19px;line-height:1;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);touch-action:manipulation}
+#btnFullscreen.active{border-color:rgba(246,196,83,.65);color:var(--gold);box-shadow:0 0 14px rgba(246,196,83,.2)}
+
+/* topo do VANTA: fontes maiores e botão de tela cheia */
+.vanta-top{gap:9px;padding:0 12px}
+.vanta-brand{font-size:13px;letter-spacing:.16em}
+.vanta-brand span{font-size:10px}
+#vantaClock{font-size:12px;letter-spacing:.1em}
+#vantaFull{min-width:38px;min-height:32px;padding:4px 10px;font-size:15px;line-height:1;border:1px solid rgba(126,224,255,.3);border-radius:10px;color:#bfe9ff;background:rgba(10,16,26,.65);letter-spacing:0;margin-right:2px}
+#vantaFull.active{border-color:rgba(246,196,83,.65);color:var(--gold)}
+#vantaExit{min-height:32px;font-size:10px}
+
+/* palco das janelas acima do dock */
+.vanta-windows{left:0;right:0;top:0;bottom:50px}
+.vwin{border-radius:14px;border-color:rgba(126,224,255,.3);background:rgba(8,12,22,.985);box-shadow:0 24px 70px rgba(0,0,0,.7)}
+.vwin-head{min-height:42px;padding:7px 10px 7px 13px;font-size:12px;letter-spacing:.09em;gap:8px}
+.vwin-head .vtitle{font-weight:600;color:#ecf7ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vwin-head .dot{width:8px;height:8px}
+.vwin-body{padding:13px 14px;font-size:12px;line-height:1.6;color:#c6d7e7}
+#computer .btn-line{font-size:12px;min-height:42px}
+#computer .app-title{font-size:14.5px;letter-spacing:.15em;font-weight:600}
+#computer .app-sub{font-size:10.5px;line-height:1.5}
+#computer .order-card small,#computer .sup-card small,#computer .cam-card small,#computer .store-listing small{font-size:10px;line-height:1.5}
+#computer .order-stat b{font-size:16px}
+#computer .order-stat small{font-size:9px}
+#computer .proc{font-size:11px}
+#computer .tab-strip button{min-height:38px;font-size:11px;padding:7px 13px}
+
+/* dock: INÍCIO + atalhos, alvos de toque maiores */
+.vanta-dock{height:50px;gap:6px;padding:0 10px;z-index:6;overflow-x:auto}
+.vanta-dock button{min-height:36px;padding:7px 12px;font-size:11px;border-radius:10px;letter-spacing:.05em;color:#b9cfdf}
+.vanta-dock button[data-dock="home"]{border-color:rgba(246,196,83,.4);color:#ffe2a3;font-weight:700;letter-spacing:.1em}
+.vanta-dock button[data-dock="home"]:hover{border-color:var(--gold);color:#fff3d6}
+.vanta-status{bottom:54px;font-size:9px;letter-spacing:.08em;color:#6f869b}
+
+/* grupos de apps do desktop (visualização alternativa pelo botão APPS do dock) */
+.vanta-icons{left:12px;top:12px;gap:10px;max-width:calc(100% - 24px)}
+.vgroup{grid-template-columns:repeat(2,106px);gap:6px;padding:10px 9px 9px;border-radius:16px;border:1px solid rgba(126,224,255,.16);border-top-width:3px;background:rgba(8,12,22,.78);box-shadow:0 12px 30px rgba(0,0,0,.4)}
+.vgroup[data-group="operacao"]{border-top-color:rgba(246,196,83,.65)}
+.vgroup[data-group="rede"]{border-top-color:rgba(176,107,255,.65)}
+.vgroup[data-group="sistema"]{border-top-color:rgba(126,224,255,.55)}
+.vgroup-title{font-size:9.5px;letter-spacing:.2em;color:#a9c3d8;padding:0 3px 5px;margin-bottom:3px}
+.vicon{min-height:92px;padding:9px 5px 7px;gap:4px;border-radius:13px}
+.vicon .glyph{width:40px;height:40px;font-size:19px;border-radius:12px}
+.vicon .vname{display:block;font-size:11.5px;font-weight:600;letter-spacing:.01em;color:#eaf6ff;line-height:1.2}
+.vicon .vdesc{display:block;font-size:9px;letter-spacing:.01em;color:#8da4ba;line-height:1.25}
+
+/* tela inicial do VANTA (launcher por grupos) */
+.vhome{position:absolute;left:0;right:0;top:0;bottom:50px;z-index:5;display:none;flex-direction:column;padding:12px 16px 10px;overflow:hidden}
+#computer.home .vhome{display:flex}
+#computer.home .vanta-icons{display:none}
+#computer.home .vanta-windows{display:none}
+#computer.has-windows .vanta-icons{display:none}
+.vhome-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:9px;flex:0 0 auto}
+.vhome-title{font-size:15px;letter-spacing:.26em;color:#eaf6ff;font-weight:700}
+.vhome-sub{font-size:10.5px;letter-spacing:.05em;color:#8299ae}
+.vhome-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:stretch;flex:1;min-height:0}
+.vhome-group{display:flex;flex-direction:column;min-height:0;border:1px solid rgba(126,224,255,.16);border-top-width:3px;border-radius:18px;background:linear-gradient(170deg,rgba(14,22,38,.95),rgba(7,11,20,.95));box-shadow:0 14px 36px rgba(0,0,0,.42);overflow:hidden}
+.vhome-group.g-operacao{border-top-color:rgba(246,196,83,.75)}
+.vhome-group.g-rede{border-top-color:rgba(176,107,255,.75)}
+.vhome-group.g-sistema{border-top-color:rgba(126,224,255,.7)}
+.vh-head{display:flex;align-items:center;gap:9px;padding:10px 12px 8px;border-bottom:1px solid rgba(126,224,255,.1);flex:0 0 auto}
+.vh-glyph{width:36px;height:36px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:18px;border:1px solid rgba(126,224,255,.34);color:var(--cyan);background:rgba(8,14,24,.85);flex:0 0 auto}
+.g-operacao .vh-glyph{color:var(--gold);border-color:rgba(246,196,83,.5)}
+.g-rede .vh-glyph{color:#c9a6ff;border-color:rgba(176,107,255,.55)}
+.vh-titles{min-width:0;display:flex;flex-direction:column;gap:2px}
+.vh-title{font-size:13px;letter-spacing:.2em;color:#eaf6ff;font-weight:700}
+.vh-desc{font-size:10px;color:#8ea6bc;line-height:1.3}
+.vh-list{display:flex;flex-direction:column;gap:7px;padding:10px;overflow:auto;min-height:0}
+.vh-app{position:relative;display:flex;align-items:center;gap:10px;min-height:58px;padding:8px 11px;border-radius:13px;border:1px solid rgba(126,224,255,.16);background:linear-gradient(100deg,rgba(18,28,46,.92),rgba(9,13,23,.9));text-align:left;color:#eaf6ff;touch-action:manipulation;transition:border-color .15s,background .15s,transform .08s}
+.vh-app:hover,.vh-app:focus-visible{border-color:rgba(126,224,255,.6);background:linear-gradient(100deg,rgba(28,44,70,.96),rgba(11,17,29,.94));outline:none}
+.vh-app:active{transform:scale(.985)}
+.vh-a-ico{width:38px;height:38px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--cyan);border:1px solid rgba(126,224,255,.34);background:rgba(7,12,22,.88);flex:0 0 auto}
+.vh-app.p .vh-a-ico{color:#c9a6ff;border-color:rgba(176,107,255,.46)}
+.vh-a-txt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.vh-a-name{font-size:13px;font-weight:600;color:#f2f9ff;letter-spacing:.02em;line-height:1.15}
+.vh-a-desc{font-size:10.5px;color:#8ea6bc;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vh-app .badge{position:absolute;top:6px;right:8px;min-width:18px;height:18px;line-height:18px;border-radius:9px;font-style:normal;font-size:9px;font-weight:700;text-align:center;padding:0 5px;display:none}
+
+/* modal da geladeira */
+#fridgeModal{z-index:47;background:rgba(3,5,11,.78);backdrop-filter:blur(3px)}
+#fridgeModal .svc-card small{font-size:10px}
+
+/* mãos visíveis: entrega e preparo manual */
+#handsLayer{position:fixed;inset:0;z-index:68;pointer-events:none}
+#handsLayer.hidden{display:none}
+.hands-deliver{position:absolute;inset:0;pointer-events:none}
+.hands-deliver.hidden{display:none}
+.hands-scene{position:absolute;left:50%;bottom:calc(70px + var(--safe-b));transform:translateX(-50%);width:min(420px,74vw);height:170px;display:flex;align-items:flex-end;justify-content:center}
+.hands-deliver.go .hands-scene{animation:handsIn .35s ease-out both}
+@keyframes handsIn{from{opacity:0;transform:translateX(-50%) translateY(70px) scale(.92)}to{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}}
+.hand{position:absolute;bottom:0;width:112px;height:122px;opacity:.95}
+.hand-l{left:2%}
+.hand-r{right:2%;transform:scaleX(-1)}
+.hand-svg{position:absolute;inset:0;display:block;border-radius:46% 46% 24% 24%;background:radial-gradient(circle at 50% 62%,rgba(126,224,255,.28),rgba(8,14,24,.72) 64%);border:1px solid rgba(126,224,255,.3);box-shadow:inset 0 -14px 22px rgba(0,0,0,.4)}
+.hands-deliver.go .hand-l{animation:handL 1.6s ease-in-out both}
+.hands-deliver.go .hand-r{animation:handR 1.6s ease-in-out both}
+@keyframes handL{0%{transform:translate(-96px,80px);opacity:0}28%{transform:translate(0,0);opacity:1}72%{transform:translate(0,0);opacity:1}100%{transform:translate(-96px,80px);opacity:0}}
+@keyframes handR{0%{transform:scaleX(-1) translate(-96px,80px);opacity:0}28%{transform:scaleX(-1) translate(0,0);opacity:1}72%{transform:scaleX(-1) translate(0,0);opacity:1}100%{transform:scaleX(-1) translate(-96px,80px);opacity:0}}
+.hands-package{position:relative;z-index:2;width:170px;height:120px;border-radius:12px;background:linear-gradient(160deg,#c2925a,#7a5633 72%);border:1px solid rgba(255,224,170,.55);box-shadow:0 16px 34px rgba(0,0,0,.58);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:#2a1a0c}
+.hands-package .tape{position:absolute;left:50%;top:0;bottom:0;width:20px;margin-left:-10px;background:rgba(246,196,83,.55);border-left:1px solid rgba(255,240,190,.35);border-right:1px solid rgba(120,80,20,.3)}
+.hands-package b{position:relative;font-size:12px;letter-spacing:.16em}
+.hands-package small{position:relative;font-size:10px;letter-spacing:.03em;color:#3d2812;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hands-glow{position:absolute;bottom:-12px;width:280px;height:72px;background:radial-gradient(ellipse at center,rgba(125,255,176,.38),transparent 70%);filter:blur(4px)}
+.hands-caption{position:absolute;left:50%;bottom:calc(30px + var(--safe-b));transform:translateX(-50%);font-size:12.5px;letter-spacing:.14em;color:#dff7e8;text-shadow:0 2px 8px #000;background:rgba(5,10,16,.76);border:1px solid rgba(125,255,176,.38);padding:8px 14px;border-radius:12px;white-space:nowrap}
+.hands-craft{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(470px,92vw);max-height:92vh;overflow:auto;pointer-events:auto;background:rgba(8,12,22,.985);border:1px solid rgba(126,224,255,.36);border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.75);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.hands-craft.hidden{display:none}
+.hc-head{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;letter-spacing:.16em;color:#eaf6ff}
+.hc-head span{font-size:11px;color:var(--gold);letter-spacing:.1em}
+.hc-gloves{height:116px;display:flex;align-items:center;justify-content:center}
+.hc-svg{width:100%;height:100%;max-width:300px}
+.hc-bar{position:relative;height:32px;border-radius:12px;background:rgba(10,16,28,.92);border:1px solid rgba(126,224,255,.26);overflow:hidden;flex:0 0 auto}
+.hc-zone{position:absolute;top:0;bottom:0;background:linear-gradient(180deg,rgba(125,255,176,.6),rgba(62,201,127,.42));border-left:1px solid rgba(190,255,220,.75);border-right:1px solid rgba(190,255,220,.75)}
+.hc-marker{position:absolute;top:-2px;bottom:-2px;width:6px;margin-left:-3px;border-radius:4px;background:#f6c453;box-shadow:0 0 10px rgba(246,196,83,.85)}
+.hc-hint{font-size:11.5px;color:#b9cfe2;line-height:1.45}
+.hc-actions{display:flex;gap:8px}
+.hc-actions .btn-line{flex:1;min-height:48px;font-size:13px;font-weight:700}
+.hc-scores{font-size:10.5px;color:#8ea6bc;min-height:14px}
+
+@media (max-width:760px), (max-height:430px){
+  .vanta-top{height:44px}
+  .vanta-brand{font-size:11.5px}
+  .vanta-brand span{display:none}
+  #vantaFull{min-width:34px;min-height:30px;font-size:14px}
+  .vhome{padding:8px 10px 6px}
+  .vhome-head{margin-bottom:6px}
+  .vhome-title{font-size:13px}
+  .vhome-sub{font-size:9px}
+  .vhome-groups{gap:7px}
+  .vhome-group{border-radius:14px}
+  .vh-head{padding:7px 8px 6px;gap:7px}
+  .vh-glyph{width:28px;height:28px;font-size:14px;border-radius:9px}
+  .vh-title{font-size:10.5px;letter-spacing:.14em}
+  .vh-desc{display:none}
+  .vh-list{padding:6px;gap:5px}
+  .vh-app{min-height:46px;padding:6px 8px;gap:7px;border-radius:10px}
+  .vh-a-ico{width:28px;height:28px;font-size:14px;border-radius:9px}
+  .vh-a-name{font-size:11px}
+  .vh-a-desc{font-size:8.5px}
+  .vanta-dock{height:44px}
+  .vanta-dock button{min-height:34px;padding:5px 9px;font-size:9.5px}
+  .vanta-status{bottom:46px;font-size:8px}
+  .vanta-windows{bottom:44px}
+  .vhome{bottom:44px}
+  .vwin-head{min-height:38px;font-size:11px}
+  .vwin-body{padding:10px 11px;font-size:11px}
+  #computer .app-title{font-size:13px}
+  #computer .btn-line{font-size:11px;min-height:40px}
+  #btnFullscreen{width:40px;height:40px;font-size:17px}
+  .hands-scene{bottom:calc(58px + var(--safe-b));height:140px}
+  .hand{width:90px;height:98px}
+  .hands-package{width:140px;height:98px}
+  .hands-craft{padding:11px 12px;gap:8px}
+  .hc-gloves{height:88px}
+  .hc-actions .btn-line{min-height:44px}
+}
 </style>
 </head>
 <body>
@@ -648,7 +807,7 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
       </nav>
     </div>
     <div class="menu-foot">
-      <span><b>M3</b> · SEIS QUADRAS · LOJA, FOME E FEDERAL · v0.3.0</span>
+      <span><b>M4</b> · BAIRRO ABERTO · MÃOS, LOJAS E RIVAIS · v0.4.0</span>
       <span id="menuStatus">PAISAGEM · TOQUE OU TECLADO</span>
     </div>
   </div>
@@ -664,6 +823,7 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
 <!-- ============ HUD ============ -->
 <div id="hud" class="hidden">
   <div id="crosshair"></div>
+  <button id="btnFullscreen" type="button" title="Tela cheia" aria-label="Tela cheia">⛶</button>
   <div class="hud-top">
     <div class="hud-chip" id="clock">21:30<small id="dayLabel">DIA 1 · NOITE</small></div>
     <div class="hud-right">
@@ -716,6 +876,20 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
   </div>
 </div>
 
+<!-- ============ GELADEIRA DO APARTAMENTO 04 (M4) ============ -->
+<div id="fridgeModal" class="screen hidden" role="dialog" aria-modal="true">
+  <div class="panel svc-panel">
+    <div class="panel-head">
+      <h2 id="fridgeTitle">GELADEIRA<small>apartamento 04 · grátis</small></h2>
+      <button class="xbtn" id="fridgeClose" type="button" aria-label="Fechar">×</button>
+    </div>
+    <div class="panel-body" id="fridgeBody"></div>
+  </div>
+</div>
+
+<!-- ============ MÃOS VISÍVEIS (M4: entrega e preparo manual) ============ -->
+<div id="handsLayer" class="hands-layer hidden"></div>
+
 <!-- ============ PAUSE ============ -->
 <div id="pause" class="screen hidden">
   <div class="panel" style="width:min(420px,90vw)">
@@ -756,7 +930,7 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
 <div id="credits" class="screen hidden">
   <div class="panel" style="width:min(520px,92vw)">
     <div class="panel-head">
-      <h2>CRÉDITOS<small>PROJECT BLACKLINE · M3</small></h2>
+      <h2>CRÉDITOS<small>PROJECT BLACKLINE · M4</small></h2>
       <button class="xbtn" data-act="close-credits">×</button>
     </div>
     <div class="panel-body credits-copy">
@@ -766,6 +940,7 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
       <b>Áudio:</b> síntese Web Audio original, sem samples externos.<br>
       <b>Narrativa, mundo e personagens:</b> fictícios.</p>
       <p>VANTA, VETKA, a rede NÓS, o Banco Atlas, os Correios do jogo e todas as organizações citadas são invenções. Nenhum sistema real é acessado, nenhuma atividade ilegal é ensinada ou simulada de forma operacional: banco, câmeras, agências e comércio existem só dentro da ficção.</p>
+      <p><b>M4 · BAIRRO ABERTO:</b> tela cheia imersiva, VANTA redesenhado com tela inicial por grupos, bairro com anel norte e curvas, carro em terceira pessoa, mãos visíveis no preparo manual e nas entregas, Mercado e Correios visitáveis, geladeira funcional, TV com canais e rivais do bairro.</p>
       <p class="small">lok3s · VETKA · 2026 · feito no celular, para o celular.</p>
     </div>
   </div>
@@ -778,11 +953,19 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
     <div class="vanta-top">
       <div class="vanta-brand">◈ VANTA <span>OS 1.0.0 · lok3s</span></div>
       <div id="vantaClock">--:--</div>
+      <button id="vantaFull" type="button" title="Tela cheia" aria-label="Tela cheia">⛶</button>
       <button id="vantaExit">DESLIGAR</button>
     </div>
     <div class="vanta-desktop">
       <div class="vanta-icons" id="vantaIcons"></div>
       <div class="vanta-windows" id="vantaWindows"></div>
+      <div class="vhome" id="vantaHome">
+        <div class="vhome-head">
+          <div class="vhome-title">INÍCIO</div>
+          <div class="vhome-sub">VANTA OS · escolha um grupo ou um aplicativo</div>
+        </div>
+        <div class="vhome-groups" id="vhomeGroups"></div>
+      </div>
       <div class="vanta-status"><span id="vantaStatus">rede local · nó 04</span><span id="vantaUser">usuário: lok3s</span></div>
       <div class="vanta-dock" id="vantaDock"></div>
     </div>

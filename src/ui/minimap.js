@@ -3,6 +3,8 @@
 // Tudo null-safe: se o canvas não existir (ex.: testes headless) nada quebra.
 
 import { BLOCKS, POIS, CAMERAS } from '../data/m3.js';
+import { ROADS } from '../data/roadnet.js';
+import { INTERIOR_ROOMS } from '../world/interiors.js';
 
 // Busca um elemento por id sem assumir que document.getElementById existe (testes headless).
 function byId(id) {
@@ -97,7 +99,12 @@ export class Minimap {
     ctx.rect(1, 1, w - 2, h - 2);
     ctx.clip();
 
-    // quadras
+    // M4: calçadas gerais, quadras da avenida e malha viária real (avenida + anel norte)
+    ctx.fillStyle = 'rgba(52,64,82,0.42)';
+    ctx.fillRect(0, 0, w, h);
+    // anel norte: laje interna do pátio
+    ctx.fillStyle = 'rgba(30,40,58,0.5)';
+    ctx.fillRect(X(-83), Y(-63), 166 * s, 51.4 * s);
     const bl = BLOCKS;
     for (let i = 0; i < bl.length; i++) {
       const b = bl[i];
@@ -106,24 +113,29 @@ export class Minimap {
       ctx.fillStyle = i % 2 === 0 ? 'rgba(32,44,66,0.55)' : 'rgba(24,34,54,0.55)';
       ctx.fillRect(bx0, Y(Math.max(-19.2, z0 - 4)), bx1 - bx0, Math.max(0, Y(6.9) - Y(-19.2)));
     }
-    // calçadas
-    ctx.fillStyle = 'rgba(70,84,104,0.45)';
-    ctx.fillRect(0, Y(-6.9), w, Math.max(0, (6.9 - 5.95) * s));
-    ctx.fillRect(0, Y(5.95), w, Math.max(0, (6.9 - 5.95) * s));
-    // pista (z entre -5,95 e 5,95)
-    ctx.fillStyle = 'rgba(16,20,30,0.92)';
-    ctx.fillRect(0, Y(-5.95), w, Math.max(0, (5.95 * 2) * s));
-    ctx.strokeStyle = 'rgba(126,224,255,0.28)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, Y(-5.95) + 0.5); ctx.lineTo(w, Y(-5.95) + 0.5);
-    ctx.moveTo(0, Y(5.95) - 0.5); ctx.lineTo(w, Y(5.95) - 0.5);
-    ctx.stroke();
-    // faixa central tracejada
+    // ruas (asfalto) — avenida Rua 9, conectores Rua 18 e Rua 21
+    for (const r of ROADS) {
+      if (r.x1 < x0 - 4 || r.x0 > x1 + 4 || r.z1 < z0 - 4 || r.z0 > z1 + 4) continue;
+      ctx.fillStyle = 'rgba(16,20,30,0.94)';
+      ctx.fillRect(X(r.x0), Y(r.z0), (r.x1 - r.x0) * s, (r.z1 - r.z0) * s);
+      ctx.strokeStyle = 'rgba(126,224,255,0.22)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(X(r.x0) + 0.5, Y(r.z0) + 0.5, (r.x1 - r.x0) * s - 1, (r.z1 - r.z0) * s - 1);
+    }
+    // faixa central tracejada da avenida
     ctx.strokeStyle = 'rgba(230,210,130,0.35)';
     ctx.setLineDash([5, 6]);
     ctx.beginPath(); ctx.moveTo(0, Y(0)); ctx.lineTo(w, Y(0)); ctx.stroke();
     ctx.setLineDash([]);
+    // interiores visitáveis (Mercado e Correios) quando visíveis no recorte
+    for (const room of INTERIOR_ROOMS) {
+      if (room.maxX < x0 - 2 || room.minX > x1 + 2 || room.maxZ < z0 - 2 || room.minZ > z1 + 2) continue;
+      ctx.fillStyle = 'rgba(10,14,22,0.85)';
+      ctx.fillRect(X(room.minX), Y(room.minZ), room.halfW * 2 * s, room.halfD * 2 * s);
+      ctx.strokeStyle = room.accent || 'rgba(126,224,255,0.6)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(X(room.minX), Y(room.minZ), room.halfW * 2 * s, room.halfD * 2 * s);
+    }
 
     // pontos de serviço
     for (const p of POIS) {
@@ -177,13 +189,36 @@ export class Minimap {
       if (feds.agents) for (const a of feds.agents) { ctx.beginPath(); ctx.arc(X(a.x), Y(a.z), 1.6, 0, Math.PI * 2); ctx.fill(); }
     }
 
-    // polícia (pisca vermelho/azul durante perseguição)
+    // polícia (pisca vermelho/azul durante perseguição; M4: todas as unidades)
     const pol = info.police;
     if (pol) {
       const chasing = !!pol.chasing;
       const flash = chasing ? (((this._t * 5) % 2) < 1 ? '#ff5a5a' : '#5a8cff') : '#9fb6d6';
       ctx.fillStyle = flash;
-      ctx.fillRect(X(pol.x) - 3, Y(pol.z) - 2, 6, 4);
+      const units = Array.isArray(pol.units) && pol.units.length ? pol.units : [pol];
+      for (const u of units) {
+        if (!Number.isFinite(u.x) || !Number.isFinite(u.z)) continue;
+        ctx.fillRect(X(u.x) - 3, Y(u.z) - 2, 6, 4);
+      }
+    }
+
+    // rivais do bairro (M4): marcador na cor do rival; brilha quando está armando algo
+    const rivals = info.rivals;
+    if (rivals) {
+      const list = Array.isArray(rivals) ? rivals : (rivals.rivals || []);
+      for (const r of list) {
+        if (!Number.isFinite(r.x) || !Number.isFinite(r.z)) continue;
+        const active = r.state === 'deal' || r.state === 'snitch' || r.state === 'flee';
+        ctx.fillStyle = r.color || '#ffb84a';
+        ctx.beginPath();
+        ctx.arc(X(r.x), Y(r.z), active ? 2.8 : 2, 0, Math.PI * 2);
+        ctx.fill();
+        if (active) {
+          ctx.strokeStyle = 'rgba(255,255,255,' + (0.5 + 0.4 * Math.sin(this._t * 9)).toFixed(2) + ')';
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.arc(X(r.x), Y(r.z), 4.4, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
     }
 
     // carro do jogador (quando fora dele)

@@ -5,6 +5,7 @@ import { FEED_POSTS, MARKET_ITEMS } from '../data/messages.js';
 import { STOCK, VPN_CATALOG, RIVAL_SITES, vpnById, siteById } from '../data/network.js';
 import { SUPPLIERS, CAMERAS, CAMERA_OFF_MINUTES } from '../data/m3.js';
 import { escapeHtml as h, formatMoney } from '../core/ui.js';
+import { getHandsUI } from './hands.js';
 
 const BASE_REACTIONS = { post_rua9: 11, post_corvina: 19, post_vanTA: 24, post_mercado: 7 };
 const BASE_FOLLOWERS = { post_rua9: 14, post_corvina: 9, post_vanTA: 31, post_mercado: 12 };
@@ -124,6 +125,7 @@ const ordersApp = {
     let rendering = false;
     let packTimer = null;
     let packGame = null;
+    let manualActive = false;
     let lastResult = null;
     const A = ctx.audio || null;
 
@@ -181,20 +183,52 @@ const ordersApp = {
         clearPackTimer();
         packGame.active = false;
         packGame = null;
-        const res = state.finishPack(avg);
-        lastResult = { ok: !!res.ok, quality: avg, added: res.added || 0, first: !!res.first, reason: res.reason || '' };
-        if (res.ok) {
-          callAudio(A, 'packDone');
-          toastOf(ctx, 'Lote selado: +' + res.added + ' pacotes · qualidade ' + avg + '%.', { title: 'ENCOMENDAS' });
-        } else {
-          callAudio(A, 'error');
-          toastOf(ctx, 'Não foi possível selar: ' + (res.reason || 'erro') + '.', { title: 'ENCOMENDAS', kind: 'bad' });
-        }
-        render();
+        reportPackResult(avg);
       } else {
         randomZone();
         render();
       }
+    }
+    // M4: resultado comum ao preparo por selagem e ao preparo manual (mãos)
+    function reportPackResult(avg) {
+      const res = state.finishPack(avg);
+      lastResult = { ok: !!res.ok, quality: avg, added: res.added || 0, first: !!res.first, reason: res.reason || '' };
+      if (res.ok) {
+        callAudio(A, 'packDone');
+        toastOf(ctx, 'Lote selado: +' + res.added + ' pacotes · qualidade ' + avg + '%.', { title: 'ENCOMENDAS' });
+      } else {
+        callAudio(A, 'error');
+        toastOf(ctx, 'Não foi possível selar: ' + (res.reason || 'erro') + '.', { title: 'ENCOMENDAS', kind: 'bad' });
+      }
+      if (!destroyed) render();
+    }
+    // M4: preparo manual com as mãos visíveis (3 marcas na faixa verde)
+    function startManualPack() {
+      if (destroyed) return false;
+      if (packGame && packGame.active) return false;
+      if (state.data.stock.insumos < STOCK.loteUnits) {
+        callAudio(A, 'error');
+        toastOf(ctx, 'Insumos insuficientes: compre um lote de R$ ' + STOCK.loteCost + '.', { title: 'ENCOMENDAS', kind: 'warn' });
+        return false;
+      }
+      const hands = getHandsUI(A);
+      const started = hands.startCraft({
+        onDone: (q) => {
+          manualActive = false;
+          if (destroyed) return;
+          reportPackResult(Math.round(Number(q) || 0));
+        },
+        onCancel: () => {
+          manualActive = false;
+          if (!destroyed) render();
+        }
+      });
+      if (started) {
+        manualActive = true;
+        callAudio(A, 'uiClick');
+        render();
+      }
+      return started;
     }
 
     function render() {
@@ -253,6 +287,15 @@ const ordersApp = {
         hist.textContent = packGame.scores.length ? 'selos: ' + packGame.scores.map(q => q + '%').join(' · ') : 'O marcador vai e volta. Toque em SELAR dentro da faixa verde.';
         box.appendChild(hist);
         prep.appendChild(box);
+      } else if (manualActive) {
+        const box = document.createElement('div'); box.className = 'pack-box';
+        const head = document.createElement('div'); head.className = 'pack-head';
+        head.innerHTML = '<span>PREPARO MANUAL EM ANDAMENTO</span><span class="dim">3 marcas na faixa verde</span>';
+        box.appendChild(head);
+        const hist = document.createElement('div'); hist.className = 'app-sub'; hist.style.marginTop = '6px';
+        hist.textContent = 'Use a faixa verde na tela e toque em MARCAR (ou cancele para voltar). A qualidade média das 3 marcas define o lote.';
+        box.appendChild(hist);
+        prep.appendChild(box);
       } else {
         const row = document.createElement('div'); row.className = 'order-actions';
         const buy = mkBtn('COMPRAR LOTE · ' + formatMoney(STOCK.loteCost) + ' (' + STOCK.loteUnits + ' insumos)', 'btn-line', () => {
@@ -267,7 +310,8 @@ const ordersApp = {
           render();
         }, d.player.money < STOCK.loteCost);
         const prepBtn = mkBtn('PREPARAR LOTE (' + STOCK.loteUnits + ' insumos)', 'btn-line gold', startPack, s.insumos < STOCK.loteUnits);
-        row.appendChild(buy); row.appendChild(prepBtn);
+        const handBtn = mkBtn('PREPARO MANUAL (mãos)', 'btn-line', startManualPack, s.insumos < STOCK.loteUnits);
+        row.appendChild(buy); row.appendChild(prepBtn); row.appendChild(handBtn);
         prep.appendChild(row);
         if (lastResult) {
           const lr = document.createElement('div');
@@ -346,11 +390,21 @@ const ordersApp = {
 
     render();
     return {
-      update() { if (destroyed || (packGame && packGame.active)) return; render(); },
-      destroy() { destroyed = true; clearPackTimer(); packGame = null; },
+      update() { if (destroyed || (packGame && packGame.active) || manualActive) return; render(); },
+      destroy() {
+        destroyed = true;
+        clearPackTimer();
+        packGame = null;
+        if (manualActive) {
+          manualActive = false;
+          try { getHandsUI(A).cancel(); } catch (e) { /* ignora */ }
+        }
+      },
       _seal: sealPack,
       _start: startPack,
-      _isPacking: () => !!(packGame && packGame.active)
+      _startManual: startManualPack,
+      _isPacking: () => !!(packGame && packGame.active),
+      _isManual: () => manualActive
     };
   }
 };
