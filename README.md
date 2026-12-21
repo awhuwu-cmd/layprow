@@ -41,10 +41,12 @@ instalar como PWA (manifest + service worker + ícones).
   sh scripts/prepare-www.sh     # ou: npm run prepare:www
   ```
   O bit de execução não persiste neste armazenamento; use `sh`/npm em vez de `./`.
-- **APK:** o projeto Capacitor está configurado (`capacitor.config.json`,
-  dependências e scripts em `package.json`), mas **nenhum APK foi gerado aqui**:
-  o ambiente não tem JDK, Android SDK/aapt2, Gradle nem npm, e o espaço livre
-  (~552 MB) não comporta o toolchain. Passo a passo, bloqueios e checklist em
+- **APK:** o APK de depuração foi gerado na nuvem pelo GitHub Actions do repositório
+  [`awhuwu-cmd/layprow`](https://github.com/awhuwu-cmd/layprow) e publicado em
+  [Releases — `m3-build-2`](https://github.com/awhuwu-cmd/layprow/releases/tag/m3-build-2)
+  (~6,1 MB, `project-blackline-m3-debug.apk`). O workflow está em
+  `.github/workflows/android.yml`; ele não ocupa espaço no celular. Ainda **não foi
+  instalado/testado em aparelho real**. Passo a passo, bloqueios e checklist em
   [`docs/APK.md`](docs/APK.md).
 
 > O agente não consegue ver a tela, ouvir o áudio nem tocar no aparelho neste
@@ -420,7 +422,7 @@ instalação/execução de um APK. Isso precisa ser conferido no aparelho.
 
 ## Limites conhecidos e próximos passos
 
-- **APK:** ainda não gerado; veja `docs/APK.md` para o bloqueio e o passo a passo.
+- **APK:** debug gerado pelo GitHub Actions (`m3-build-2`); release assinado ainda não; veja `docs/APK.md`.
 - **Sem verificação em aparelho real** nesta etapa (visual, áudio, toque, WebView).
 - Ainda não há rotinas de NPC por horário, pathfinding, trânsito com faixas
   completo, interiores de comércio, facções, investigação narrativa ou finais
