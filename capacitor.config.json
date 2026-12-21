@@ -1,0 +1,13 @@
+{
+  "appId": "com.vetka.blackline",
+  "appName": "Project Blackline",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#05060b"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

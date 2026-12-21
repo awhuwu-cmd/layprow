@@ -1,0 +1,99 @@
+name: Build Android APK (M3)
+
+# Gera o APK de depuração do PROJECT BLACKLINE na nuvem (sem ocupar o celular).
+# Dispara em push na branch principal e manualmente em Actions > Run workflow.
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar pacotes Android
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+
+      - name: Dependências npm
+        run: npm install --no-audit --no-fund
+
+      - name: Testes headless
+        run: node tests/smoke.cjs
+
+      - name: Montar www/
+        run: npm run prepare:www
+
+      - name: Criar projeto Android (Capacitor)
+        run: npx cap add android
+
+      - name: Travar paisagem no Android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text(encoding='utf-8')
+          if 'android:screenOrientation' not in s and '<activity' in s:
+              s = s.replace('<activity', '<activity android:screenOrientation="sensorLandscape"', 1)
+              p.write_text(s, encoding='utf-8')
+          print('screenOrientation=', 'sensorLandscape' in p.read_text(encoding='utf-8'))
+          PY
+
+      - name: Sincronizar Capacitor
+        run: npx cap sync android
+
+      - name: Compilar APK debug
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Separar APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/project-blackline-m3-debug.apk
+          ls -lh out
+
+      - name: Guardar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: project-blackline-m3-debug-apk
+          path: out/project-blackline-m3-debug.apk
+          if-no-files-found: error
+
+      - name: Publicar na Release (download direto no celular)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: m3-build-${{ github.run_number }}
+          name: PROJECT BLACKLINE M3 — build ${{ github.run_number }}
+          body: |
+            APK de depuração (debug) do PROJECT BLACKLINE M3, gerado automaticamente pelo GitHub Actions.
+
+            - Versão do jogo: v0.3.0 (M3)
+            - Android: paisagem (sensorLandscape), WebView local via Capacitor
+            - Assinatura: debug (instala em aparelho com "fontes desconhecidas" liberado)
+            - Uso: baixe o `project-blackline-m3-debug.apk` abaixo e instale no Android.
+          files: out/project-blackline-m3-debug.apk
+          prerelease: true

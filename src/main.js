@@ -1,0 +1,1388 @@
+// PROJECT BLACKLINE — orquestrador do protótipo M3 (mundo contínuo, 6 quadras, serviços, loja, federal).
+// Fluxo: boot → menu → campanha (apartamento + avenida sem carregamento, VANTA, carro, encomendas,
+// fome/mercado, fornecedores→loja→Correios, calor/polícia, risco federal e Banco Atlas) → pausa/ajustes.
+import { APP, QUALITY, loadSettings, saveSettings, prettyKey } from './core/config.js';
+import { GameState, defaultState } from './core/state.js';
+import { Input } from './core/input.js';
+import { AudioEngine } from './core/audio.js';
+import { DayNight } from './core/time.js';
+import { $, show, toast, fade, sleep, formatSavedAt, formatMoney, escapeHtml } from './core/ui.js';
+import { WorldMaterials } from './world/materials.js';
+import { buildApartment } from './world/apartment.js';
+import { buildStreet, APT_DOOR_X, APT_DOOR_Z } from './world/street.js';
+import { WORLD_BOUNDS, APT_SPAWN, STREET_SPAWN, regionOf, groundY, blockName } from './world/worldmap.js';
+import { Vehicle } from './world/vehicle.js';
+import { Player } from './world/player.js';
+import { Police } from './world/police.js';
+import { Crowd } from './world/crowd.js';
+import { Feds } from './world/feds.js';
+import { MenuUI } from './ui/menu.js';
+import { Hud } from './ui/hud.js';
+import { Minimap } from './ui/minimap.js';
+import { TouchControls } from './ui/touch.js';
+import { SettingsUI } from './ui/settings.js';
+import { Computer } from './ui/computer.js';
+import { POIS, FOOD_ITEMS, GEAR_ITEMS, CAMERAS, MARKET_EVENTS } from './data/m3.js';
+
+const canvas = $('#renderCanvas');
+// O apartamento 04 fica embutido no mundo em z = -15.25; não há troca de cena nem carregamento.
+let settings = loadSettings();
+const audio = new AudioEngine();
+const input = new Input(canvas);
+input.setBindings(settings.keys);
+let baseTouch = false;
+try { baseTouch = input.touchMode; } catch (e) { baseTouch = false; }
+
+let audioReady = false;
+let state = null;
+let engine = null, scene = null, camera = null, mats = null, apt = null, street = null, vehicle = null, player = null, dayNight = null, computer = null, police = null;
+let crowd = null, feds = null, minimap = null;
+let menu = null, hud = null, touch = null, settingsUI = null;
+let serviceOpen = false, servicePoi = null;
+let lastFedStage = 0;
+let hungerWarned = false;
+let allInteractables = [];
+let mode = 'boot';            // boot | menu | playing | paused
+let world = 'apartment';
+let busy = false;
+let resizeBound = false;
+let touchInteractAt = 0;
+let autosaveTimer = null;
+let settingsReturn = null;
+let lastSkyKey = '';
+let lastWanted = 0;
+let doorOpenedAt = 0;
+
+// ============================================================
+// ÁUDIO / TOQUE / AJUSTES
+// ============================================================
+async function ensureAudioOnGesture() {
+  if (!audioReady) {
+    const ok = await audio.init();
+    audio.setSettings(settings);
+    if (ok) {
+      audioReady = true;
+      audio.setAmbience(mode === 'playing' && world === 'street' ? 'street' : 'indoor');
+      audio.setMusic(true);
+    }
+  } else if (audio.ctx && audio.ctx.state === 'suspended') {
+    try { await audio.ctx.resume(); } catch (e) { /* ignora */ }
+  }
+}
+
+function isTouchActive() {
+  const t = (settings.touch && settings.touch.enabled) || 'auto';
+  if (t === 'on') return true;
+  if (t === 'off') return false;
+  return baseTouch;
+}
+
+function refreshTouchVisibility() {
+  const active = isTouchActive();
+  input.touchMode = active;
+  input.wantLock = !active;
+  const visible = mode === 'playing' && active && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !serviceOpen;
+  if (touch) {
+    touch.setVisible(visible);
+    touch.setActive(visible);
+    if (!visible) { touch.resetRun(); touch.resetStick(); }
+  }
+  if (hud) hud.setTouchVisible(visible);
+}
+
+function applySettings(section) {
+  saveSettings(settings);
+  audio.setSettings(settings);
+  input.setBindings(settings.keys);
+  if (hud) {
+    hud.applySettings(settings);
+    if (section === 'keys' || section === 'graphics') hud.refreshKeyLabels(prettyKey(settings.keys.interact));
+  }
+  if (camera) camera.fov = settings.graphics.fov * Math.PI / 180;
+  if (engine) engine.setHardwareScalingLevel((QUALITY[settings.graphics.quality] || QUALITY.medio).scale);
+  if (street) {
+    const q = QUALITY[settings.graphics.quality] || QUALITY.medio;
+    street.setRain(settings.graphics.rain !== false && q.rain > 0 ? q.rain : 0);
+  }
+  refreshTouchVisibility();
+}
+
+// ============================================================
+// MENU / PAUSA / AJUSTES
+// ============================================================
+function openSettings(returnTo) {
+  if (audioReady) audio.uiClick();
+  settingsReturn = returnTo;
+  if (returnTo === 'menu') {
+    menu.hide();
+  } else if (returnTo === 'pause') {
+    show('#pause', false);
+  } else if (returnTo === 'game') {
+    mode = 'paused';
+    input.enable(false);
+    if (computer && computer.isOpen) computer.close('settings');
+    if (touch) touch.resetRun();
+  }
+  refreshTouchVisibility();
+  settingsUI.open(returnTo);
+}
+
+function onSettingsClosed(returnTo) {
+  if (audioReady) audio.uiClick();
+  if (returnTo === 'pause') {
+    if (state) { mode = 'paused'; show('#pause', true); }
+    else { mode = 'menu'; menu.show(); }
+  } else if (returnTo === 'game') {
+    if (state) {
+      mode = 'playing';
+      input.enable(true);
+      refreshTouchVisibility();
+      if (!input.touchMode) input.requestLock();
+    } else { mode = 'menu'; menu.show(); }
+  } else {
+    mode = 'menu';
+    menu.show();
+  }
+}
+
+async function handleMenuAction(act) {
+  await ensureAudioOnGesture();
+  if (audioReady) audio.uiClick();
+  if (act === 'new') await startNew(false);
+  else if (act === 'continue') await startCampaign('continue');
+  else if (act === 'settings') openSettings('menu');
+  else if (act === 'credits') show('#credits', true);
+}
+
+async function handlePauseAction(act) {
+  if (audioReady) audio.uiClick();
+  if (act === 'resume') resumeGame();
+  else if (act === 'save') await saveGame(true);
+  else if (act === 'settings') openSettings('pause');
+  else if (act === 'menu') await exitToMenu(true);
+  else if (act === 'new') await startNew(true);
+}
+
+function updatePauseNote() {
+  const n = $('#pauseNote');
+  if (!n) return;
+  n.textContent = 'autosave a cada 60 s · IndexedDB + cópia local' + (state && state.savedAt ? ' · último save ' + formatSavedAt(state.savedAt) : '');
+}
+
+function pauseGame() {
+  if (mode !== 'playing' || !state || busy) return;
+  if (computer && computer.isOpen) return;
+  if (serviceOpen) return;
+  if (settingsUI && settingsUI.isOpen()) return;
+  mode = 'paused';
+  input.enable(false);
+  input.releaseLock();
+  if (touch) { touch.resetRun(); touch.resetStick(); }
+  refreshTouchVisibility();
+  updatePauseNote();
+  show('#pause', true);
+  if (audioReady) audio.uiClick();
+}
+
+function resumeGame() {
+  if (mode !== 'paused' || !state) return;
+  if (settingsUI && settingsUI.isOpen()) return;
+  show('#pause', false);
+  mode = 'playing';
+  input.enable(true);
+  refreshTouchVisibility();
+  if (!input.touchMode) input.requestLock();
+  if (audioReady) audio.uiClick();
+}
+
+// ============================================================
+// CICLO DE VIDA DA CAMPANHA
+// ============================================================
+function blockedAt(x, z, colliders, r) {
+  r = r == null ? 0.3 : r;
+  for (const c of colliders || []) {
+    if (c.radius) {
+      if (Math.hypot(x - c.x, z - c.z) < c.radius + r) return true;
+    } else {
+      const qx = Math.max(c.minX, Math.min(x, c.maxX));
+      const qz = Math.max(c.minZ, Math.min(z, c.maxZ));
+      if ((x - qx) * (x - qx) + (z - qz) * (z - qz) < r * r) return true;
+    }
+  }
+  return false;
+}
+
+// posição segura ao lado do carro (lado do motorista, ou do carona se bloqueado)
+function carExitSpot() {
+  const staticCols = street ? street.colliders : [];
+  for (const s of [-1, 1]) {
+    const p = vehicle.localToWorld(s * 1.62, -0.1);
+    if (blockedAt(p.x, p.z, staticCols, 0.3)) continue;
+    return p;
+  }
+  return vehicle.localToWorld(-2.1, -0.1);
+}
+
+function syncForSave() {
+  if (!state || !player || !dayNight) return false;
+  const v = vehicle ? vehicle.getState() : state.data.vehicle;
+  state.data.vehicle = { x: v.x, z: v.z, yaw: v.yaw, lights: v.lights };
+  if (player.mode === 'drive' && vehicle) {
+    const spot = carExitSpot();
+    state.data.player.world = 'street';
+    state.data.player.x = spot.x; state.data.player.z = spot.z;
+    state.data.player.yaw = v.yaw; state.data.player.pitch = -0.02;
+  } else {
+    state.data.player.world = regionOf(player.x, player.z);
+    state.data.player.x = player.x; state.data.player.z = player.z;
+    state.data.player.yaw = player.yaw; state.data.player.pitch = player.pitch;
+  }
+  state.data.time.minutes = dayNight.minutes;
+  state.data.time.day = Math.floor(dayNight.minutes / 1440) + 1;
+  return true;
+}
+
+async function saveGame(manual, quiet) {
+  if (!syncForSave()) return false;
+  let ok = false;
+  try { ok = await state.save(); } catch (e) { ok = false; }
+  if (ok) {
+    if (manual) {
+      if (audioReady) audio.save();
+      toast('Campanha salva.', { title: 'SALVO' });
+    }
+    if (menu) menu.refreshSave();
+  } else if (manual) {
+    toast('Não foi possível salvar a campanha.', { title: 'ERRO', kind: 'bad' });
+  }
+  updatePauseNote();
+  return ok;
+}
+
+function buildGame(loaded) {
+  state = loaded || new GameState(defaultState());
+  const q = QUALITY[settings.graphics.quality] || QUALITY.medio;
+  const useShadows = settings.graphics.shadows !== false && q.shadows;
+  const low = settings.graphics.quality === 'baixo';
+
+  engine = new BABYLON.Engine(canvas, !low, {
+    preserveDrawingBuffer: false,
+    stencil: false,
+    antialias: !low,
+    powerPreference: 'high-performance'
+  }, false);
+  engine.setHardwareScalingLevel(q.scale);
+
+  scene = new BABYLON.Scene(engine);
+  scene.clearColor = new BABYLON.Color4(0.02, 0.03, 0.06, 1);
+  scene.ambientColor = new BABYLON.Color3(0.1, 0.11, 0.14);
+  scene.skipPointerMovePicking = true;
+
+  camera = new BABYLON.UniversalCamera('blacklineCam', new BABYLON.Vector3(APT_SPAWN.x, 1.64, APT_SPAWN.z), scene);
+  camera.minZ = 0.07;
+  camera.maxZ = 240;
+  camera.fov = settings.graphics.fov * Math.PI / 180;
+  try { camera.inputs.clear(); } catch (e) { /* ignora */ }
+
+  mats = new WorldMaterials(scene);
+  lastSkyKey = '';
+
+  // ---- mundo contínuo: apto embutido na rua, tudo ativo o tempo todo ----
+  apt = buildApartment(scene, mats, { shadows: useShadows, shadowSize: q.shadowSize || 512 });
+  street = buildStreet(scene, mats, { shadows: useShadows, shadowSize: q.shadowSize || 512 });
+  apt.setEnabled(true);
+  street.setEnabled(true);
+  street.setDoorOpen(false, true);
+  street.setDropPoint(null);
+  styleDropBeacon();
+  apt.setLamp(state.flag('lampOn'));
+  apt.setTv(state.flag('tvOn'));
+  apt.setDeskLamp(true);
+  apt.setMonitor(true);
+  street.setRain(settings.graphics.rain !== false && q.rain > 0 ? q.rain : 0);
+  for (const cam of CAMERAS) street.setCameraOff(cam.id, state.isCameraOff(cam.id));
+
+  vehicle = new Vehicle(scene, mats, {
+    audio,
+    initial: state.data.vehicle,
+    onDrive: (speed) => {
+      if (Math.abs(speed) > 2.5 && !state.flag('droveCar')) {
+        state.setFlag('droveCar', true);
+        toast('Você está dirigindo o sedan preto.', { title: 'RUA 9' });
+      }
+    },
+    onDistance: (m) => { state.data.stats.km += m / 1000; },
+    onLights: (on) => { state.data.vehicle.lights = on; }
+  });
+  vehicle.root.parent = street.root;
+  vehicle.setEnabled(true);
+
+  dayNight = new DayNight(scene, state.data.time.minutes);
+  dayNight.onPhase = (phase) => {
+    if (mode === 'playing' && !busy) toast('Turno: ' + (PHASE_TEXT[phase] || phase) + '.', { title: 'RELÓGIO' });
+  };
+  dayNight.apply(true);
+
+  police = new Police(scene, mats, {
+    audio,
+    onChaseStart: (lvl) => {
+      if (audioReady) audio.alertHeat(lvl);
+    },
+    onCatch: () => { /* tratado pelo retorno de police.update */ }
+  });
+  police.root.parent = street.root;
+
+  // ---- M3: tráfego/pedestres e federais (fictícios) ----
+  crowd = new Crowd(scene, mats, { parent: street.root });
+  feds = new Feds(scene, mats, { parent: street.root });
+  if (minimap) { minimap._init = false; minimap.setVisible(true); }
+  show('#minimapBox', true);
+
+  // ---- jogador ----
+  player = new Player(scene, camera, input, vehicle, {
+    audio,
+    getSettings: () => settings,
+    regionOf,
+    groundY,
+    onStep: () => { state.data.stats.steps++; }
+  });
+  allInteractables = apt.interactables.concat(street.interactables);
+
+  const p = state.data.player || {};
+  let px = Number.isFinite(p.x) ? p.x : APT_SPAWN.x;
+  let pz = Number.isFinite(p.z) ? p.z : APT_SPAWN.z;
+  px = clamp(px, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
+  pz = clamp(pz, WORLD_BOUNDS.minZ, WORLD_BOUNDS.maxZ);
+  world = regionOf(px, pz);
+  let startCols = apt.colliders.concat(street.colliders, vehicle.getColliders());
+  if (!street.isDoorOpen()) startCols.push(street.getDoorCollider());
+  if (blockedAt(px, pz, startCols)) {
+    if (world === 'apartment') { px = APT_SPAWN.x; pz = APT_SPAWN.z; }
+    else { px = STREET_SPAWN.x; pz = STREET_SPAWN.z; }
+  }
+  const pyaw = Number.isFinite(p.yaw) ? p.yaw : (world === 'apartment' ? APT_SPAWN.yaw : STREET_SPAWN.yaw);
+  const ppitch = Number.isFinite(p.pitch) ? p.pitch : -0.02;
+  if (world === 'street') state.setFlag('wentOutside', true);
+  player.setWorld(world, px, pz, pyaw, ppitch, WORLD_BOUNDS);
+  player.teleport(px, pz, pyaw, ppitch);
+  touchSetMode(player.mode);
+  syncAptDoorLabel();
+
+  state.ensureOffers();
+  lastWanted = state.wantedLevel();
+  lastFedStage = state.fedStage();
+  hungerWarned = state.data.hunger < 18;
+  if (typeof state.data.lastProcessedMin !== 'number') state.data.lastProcessedMin = state.data.time.minutes;
+  doorOpenedAt = 0;
+
+  computer = new Computer({
+    state,
+    audio,
+    onOpen: () => {
+      if (audioReady) audio.openComputer();
+      input.enable(false);
+      input.releaseLock();
+      if (touch) { touch.resetRun(); touch.resetStick(); }
+      if (minimap) minimap.setVisible(false);
+      show('#minimapBox', false);
+      refreshTouchVisibility();
+    },
+    onClose: () => {
+      if (audioReady) audio.closeComputer();
+      if (minimap) minimap.setVisible(true);
+      if (mode === 'playing') show('#minimapBox', true);
+      if (mode === 'playing' && !busy) {
+        input.enable(true);
+        refreshTouchVisibility();
+        // fecha por clique (DESLIGAR): ainda estamos no gesto do usuário, dá para travar o mouse já
+        if (!input.touchMode && !input.locked) input.requestLock();
+        const self = computer;
+        setTimeout(() => {
+          if (mode === 'playing' && computer === self && self && !self.isOpen && !(settingsUI && settingsUI.isOpen())) {
+            if (!input.touchMode && !input.locked) input.requestLock();
+          }
+        }, 80);
+      } else {
+        refreshTouchVisibility();
+      }
+    },
+    onSave: (manual) => saveGame(manual !== false),
+    onOpenSettings: () => openSettings('game'),
+    onToast: (text, opts) => toast(text, opts)
+  });
+  syncDropMarker(true);
+}
+
+function styleDropBeacon() {
+  // marcador de entrega: material levemente transparente, sem afetar o resto
+  // (o material já vem de materials.js; aqui só garantimos o alpha)
+  if (mats && mats.dropBeacon) mats.dropBeacon.alpha = 0.8;
+}
+
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+function syncAptDoorLabel() {
+  if (!apt || !street) return;
+  const it = apt.interactables.find(i => i.id === 'door');
+  if (it) it.label = street.isDoorOpen() ? 'Fechar a porta' : 'Abrir a porta';
+}
+
+function touchSetMode(m) {
+  if (touch && touch.setMode) touch.setMode(m);
+}
+
+function cleanupGame() {
+  if (audioReady) { try { audio.sirenStop(); } catch (e) { /* ignora */ } }
+  if (computer) {
+    try { if (computer.isOpen) computer.close('cleanup'); } catch (e) { /* ignora */ }
+    try { if (computer._unsubscribe) computer._unsubscribe(); } catch (e) { /* ignora */ }
+    computer = null;
+  }
+  if (vehicle) { try { vehicle.dispose(); } catch (e) { /* ignora */ } vehicle = null; }
+  if (engine && resizeBound) {
+    window.removeEventListener('resize', onResize);
+    resizeBound = false;
+  }
+  if (engine) { try { engine.stopRenderLoop(); } catch (e) { /* ignora */ } }
+  if (scene) { try { scene.dispose(); } catch (e) { /* ignora */ } }
+  if (engine) { try { engine.dispose(); } catch (e) { /* ignora */ } }
+  scene = null; engine = null; camera = null; mats = null; apt = null; street = null;
+  player = null; dayNight = null; state = null; police = null; allInteractables = [];
+  crowd = null; feds = null;
+  serviceOpen = false; servicePoi = null;
+  show('#computer', false);
+  show('#serviceModal', false);
+  show('#minimapBox', false);
+  if (hud) hud.show(false);
+}
+
+function onResize() {
+  if (engine) { try { engine.resize(); } catch (e) { /* ignora */ } }
+}
+
+async function startCampaign(kind) {
+  if (busy) return;
+  await ensureAudioOnGesture();
+  busy = true;
+  let gs = null;
+  if (kind === 'continue') {
+    try { gs = await GameState.load(); } catch (e) { gs = null; }
+    if (!gs) {
+      busy = false;
+      if (audioReady) audio.error();
+      toast('Nenhuma campanha salva encontrada.', { kind: 'warn' });
+      menu.refreshSave();
+      return;
+    }
+  }
+  if (audioReady) audio.uiClick();
+  await fade(true, kind === 'continue' ? 'RETOMANDO CAMPANHA' : 'INICIANDO CAMPANHA');
+  menu.hide();
+  show('#pause', false);
+  show('#settings', false);
+  try {
+    cleanupGame();
+  } catch (e) { console.error(e); }
+  try {
+    buildGame(gs);
+  } catch (err) {
+    console.error('[BLACKLINE] falha ao montar o mundo:', err);
+    try { cleanupGame(); } catch (e) { /* ignora */ }
+    mode = 'menu';
+    busy = false;
+    if (menu) await menu.show();
+    await fade(false);
+    toast('Falha ao iniciar o mundo 3D: ' + (err && err.message ? err.message : err), { kind: 'bad', ms: 8000 });
+    return;
+  }
+
+  mode = 'playing';
+  const h = hud;
+  h._last.promptId = null; h._last.clock = ''; h._last.mode = ''; h._last.objective = ''; h._last.money = null; h._last.day = '';
+  h._last.heatKey = ''; h._last.wanted = -1;
+  h._last.hungerKey = ''; h._last.fedKey = ''; h._last.blockName = null;
+  h.show(true);
+  h.applySettings(settings);
+  refreshTouchVisibility();
+  input.enable(true);
+
+  if (audioReady) {
+    audio.setAmbience(world === 'street' ? 'street' : 'indoor');
+    audio.setMusic(true);
+  }
+  if (!resizeBound) { window.addEventListener('resize', onResize); resizeBound = true; }
+  engine.runRenderLoop(tick);
+  updatePauseNote();
+
+  if (!state.flag('tutorialDone') && world === 'apartment') {
+    setTimeout(() => {
+      if (mode === 'playing' && state && !state.flag('tutorialDone')) {
+        state.setFlag('tutorialDone', true);
+        toast('São 21:30. O computador está na mesa, do outro lado do apartamento. Chegue perto e pressione E. A porta agora dá direto na calçada.', { title: 'APARTAMENTO 04', ms: 6500 });
+      }
+    }, 1300);
+  }
+
+  busy = false;
+  if (!input.touchMode) input.requestLock();
+  await sleep(140);
+  await fade(false);
+}
+
+async function startNew(fromPause) {
+  if (busy) return;
+  let rec = null;
+  try { rec = await GameState.hasSave(); } catch (e) { rec = null; }
+  if (rec) {
+    const ok = window.confirm('Iniciar uma nova campanha substitui a campanha salva. Continuar?');
+    if (!ok) return;
+  }
+  if (fromPause && state) {
+    mode = 'menu';
+    show('#pause', false);
+    input.enable(false);
+    input.releaseLock();
+    await fade(true, 'NOVA CAMPANHA');
+    cleanupGame();
+    refreshTouchVisibility();
+  }
+  try { await GameState.deleteSave(); } catch (e) { /* ignora */ }
+  if (menu) menu.refreshSave();
+  await startCampaign('new');
+}
+
+async function exitToMenu(saveFirst) {
+  if (busy || !state) return;
+  busy = true;
+  input.enable(false);
+  input.releaseLock();
+  if (saveFirst) {
+    try { await saveGame(false, true); } catch (e) { console.error(e); }
+  }
+  await fade(true, 'ENCERRANDO SESSÃO');
+  mode = 'menu';
+  show('#pause', false);
+  cleanupGame();
+  input.enable(false);
+  refreshTouchVisibility();
+  if (audioReady) { audio.setAmbience('indoor'); audio.setMusic(true); }
+  busy = false;
+  await menu.show();
+  await fade(false);
+}
+
+// ============================================================
+// SISTEMAS M2: ENTREGA, CALOR E POLÍCIA
+// ============================================================
+function syncDropMarker(force) {
+  if (!street || !state) return;
+  const a = state.data.deliveries.active;
+  const dp = street.getDropPoint();
+  if (a) {
+    if (force || !dp.on || dp.x !== a.x || dp.z !== a.z) {
+      street.setDropPoint(a.x, a.z, true);
+      if (!force && audioReady) audio.dropMarker();
+    }
+  } else if (dp.on) {
+    street.setDropPoint(null);
+  }
+}
+
+function handleCaught() {
+  if (!state || !player) return;
+  const level = state.wantedLevel();
+  const res = state.caughtByPolice(performance.now());
+  if (!res || !res.caught) return;
+  if (audioReady) { audio.caught(); try { audio.sirenStop(); } catch (e) { /* ignora */ } }
+  if (player.mode === 'drive') {
+    try { player.exitCar(currentColliders(false)); } catch (e) {
+      try { vehicle.exit(); } catch (e2) { /* ignora */ }
+      player.mode = 'walk';
+    }
+  }
+  touchSetMode('walk');
+  // levado para a calçada em frente ao apto 04
+  player.teleport(STREET_SPAWN.x, STREET_SPAWN.z, STREET_SPAWN.yaw, STREET_SPAWN.pitch);
+  world = 'street';
+  if (hud) hud._last.mode = '';
+  lastWanted = 0;
+  if (state.flag('lampOn') === false) { /* nada */ }
+  const parts = ['A polícia te alcançou (procurado ' + level + ').'];
+  if (res.fine > 0) parts.push('Multa de ' + formatMoney(res.fine) + '.');
+  if (res.pacotes > 0) parts.push(res.pacotes + ' pacote(s) apreendido(s).');
+  parts.push('Calor reduzido a 8%.');
+  toast(parts.join(' '), { title: 'ABORDAGEM POLICIAL', kind: 'bad', ms: 7000 });
+}
+
+function syncCameraLeds() {
+  if (!street || !state) return;
+  for (const cam of CAMERAS) street.setCameraOff(cam.id, state.isCameraOff(cam.id));
+}
+
+// Anúncios de eventos de tempo (fornecedores, eventos do bairro, pedidos, estágio federal).
+function announceTimeEvents(res) {
+  if (!res || !state) return;
+  if (res.arrived && res.arrived.length) {
+    const names = res.arrived.map(o => o.name + ' (+' + o.units + ' insumos)').join(', ');
+    if (audioReady) { try { audio.delivery(); } catch (e) { /* ignora */ } }
+    toast('Lote chegou: ' + names + '. Estoque de insumos atualizado.', { title: 'FORNECEDORES', ms: 5200 });
+  }
+  if (res.expired) {
+    if (audioReady) { try { audio.orderFail(); } catch (e) { /* ignora */ } }
+    toast('A entrega para ' + res.expired.client + ' expirou. O cliente não gostou. Calor +6.', { title: 'ENCOMENDAS', kind: 'warn', ms: 5600 });
+  }
+  for (const ev of res.events || []) {
+    const info = MARKET_EVENTS.find(x => x.id === ev.id);
+    if (ev.type === 'start') {
+      toast(info ? (info.title + ' — ' + info.desc) : ('Evento no bairro: ' + (ev.title || ev.id)), { title: 'EVENTO NO BAIRRO', ms: 6200 });
+    } else if (ev.type === 'end') {
+      toast('Evento encerrado: ' + (info ? info.title : ev.id) + '.', { title: 'EVENTO NO BAIRRO' });
+    }
+  }
+  if (res.storeExpired && res.storeExpired.length) {
+    const o = res.storeExpired[0];
+    toast(res.storeExpired.length + ' pedido(s) da sua loja expiraram sem despacho (ex.: ' + o.buyer + ' · ' + o.title + ').', { title: 'MINHA LOJA', kind: 'warn', ms: 5200 });
+  }
+  if (res.spawned && res.spawned.length) {
+    const o = res.spawned[0];
+    if (audioReady && audio.orderNew) { try { audio.orderNew(); } catch (e) { /* ignora */ } }
+    toast(res.spawned.length === 1
+      ? ('Novo pedido na sua loja: ' + o.buyer + ' · ' + o.title + ' · ' + formatMoney(o.total) + '.')
+      : (res.spawned.length + ' novos pedidos na sua loja. Veja no app Minha Loja.'), { title: 'MINHA LOJA' });
+  }
+  const stage = state.fedStage();
+  if (stage !== lastFedStage) {
+    const risk = Math.round(state.data.fedRisk || 0);
+    if (stage > lastFedStage) {
+      if (audioReady) { try { audio.alertHeat(stage); } catch (e) { /* ignora */ } }
+      toast('Risco federal em ' + risk + '%: ' + state.fedStageLabel() + ' (estágio ' + stage + '/4).', { title: 'FEDERAL', kind: 'bad', ms: 6500 });
+    } else {
+      toast('Risco federal caiu para ' + risk + '% (' + state.fedStageLabel() + ').', { title: 'FEDERAL' });
+    }
+    lastFedStage = stage;
+  }
+}
+
+function handleFederalRaid() {
+  if (!state || !player) return;
+  const res = state.federalRaid(performance.now());
+  if (!res || !res.ok) return;
+  if (audioReady) { try { audio.caught(); audio.sirenStop(); } catch (e) { /* ignora */ } }
+  if (player.mode === 'drive') {
+    try { player.exitCar(currentColliders(false)); } catch (e) {
+      try { vehicle.exit(); } catch (e2) { /* ignora */ }
+      player.mode = 'walk';
+    }
+  }
+  touchSetMode('walk');
+  player.teleport(STREET_SPAWN.x, STREET_SPAWN.z, STREET_SPAWN.yaw, STREET_SPAWN.pitch);
+  world = 'street';
+  if (hud) hud._last.mode = '';
+  lastWanted = 0;
+  lastFedStage = state.fedStage();
+  const parts = ['Operação federal na porta do apto 04 (estágio ' + res.stage + ').'];
+  if (res.fine > 0) parts.push('Acordo: ' + formatMoney(res.fine) + '.');
+  if (res.pacotes > 0) parts.push(res.pacotes + ' pacote(s) apreendido(s).');
+  parts.push('Risco federal reduzido a 22%.');
+  if (res.stage >= 4) parts.push('Dica: apague seus registros no Banco Atlas (VANTA → Navegador) e use luvas/desligue câmeras.');
+  toast(parts.join(' '), { title: 'OPERAÇÃO FEDERAL', kind: 'bad', ms: 8000 });
+}
+
+// roda todo quadro (inclusive com o VANTA aberto): tempo, eventos, fome, calor, entrega, polícia e federal
+function runSystems(dt, nowMs, inComputer) {
+  if (!state) return;
+
+  // M3: relógio do jogo (fornecedores, eventos, pedidos, risco federal passivo)
+  const tRes = state.processTime(state.data.time.minutes);
+  announceTimeEvents(tRes);
+
+  // M3: fome (cai com o tempo real; andar/correr acelera)
+  const moving = !!player && (player.mode === 'drive'
+    ? Math.abs(vehicle ? vehicle.speed : 0) > 0.5
+    : Math.hypot(player.vx || 0, player.vz || 0) > 0.25);
+  state.tickHunger(dt, { moving, resting: false });
+  if (state.data.hunger < 18 && !hungerWarned) {
+    hungerWarned = true;
+    toast('Fome forte: procure comida no Mercado do Bairro ou na Lanchonete 24H (a pé você rende menos).', { title: 'FOME', kind: 'warn', ms: 6400 });
+  } else if (state.data.hunger >= 30) {
+    hungerWarned = false;
+  }
+
+  // M3: LEDs das câmeras de rota espelham o estado (ligadas/desligadas)
+  syncCameraLeds();
+
+  // calor esfria devagar depois de 4 s sem esquentar
+  state.coolHeat(dt, nowMs);
+  const lvl = state.wantedLevel();
+  if (lvl > lastWanted) {
+    if (audioReady) audio.alertHeat(lvl);
+    toast('Você está ' + (WANTED_TEXT[lvl] || 'procurado') + ' (nível ' + lvl + '). A polícia vai atrás de você.', { title: 'CALOR ' + Math.round(state.data.heat) + '%', kind: 'bad', ms: 5200 });
+  } else if (lvl < lastWanted) {
+    if (lvl === 0) {
+      if (audioReady) audio.heatDown();
+      toast('A polícia perdeu seu rastro. Calor baixando.', { title: 'CALOR' });
+    } else {
+      toast('Nível de procurado caiu para ' + lvl + '.', { title: 'CALOR' });
+    }
+  }
+  lastWanted = lvl;
+
+  // viatura: patrulha e perseguição (com o VANTA aberto ou em serviço o jogador está "dentro"; a viatura não entra)
+  if (!inComputer && police && player) {
+    const indoor = serviceOpen || regionOf(player.x, player.z) === 'apartment';
+    const vx = player.mode === 'drive' && vehicle ? Math.sin(vehicle.yaw) * vehicle.speed : (player.vx || 0);
+    const vz = player.mode === 'drive' && vehicle ? Math.cos(vehicle.yaw) * vehicle.speed : (player.vz || 0);
+    const caught = police.update(dt, {
+      px: player.x, pz: player.z, wanted: lvl,
+      inCar: player.mode === 'drive', indoor, pvx: vx, pvz: vz
+    });
+    if (caught) handleCaught();
+  }
+
+  // M3: federais (observam, perseguem ou cercam a porta; nunca capturam dentro do apto)
+  if (!inComputer && !serviceOpen && feds && player) {
+    const indoor = regionOf(player.x, player.z) === 'apartment';
+    const fr = feds.update(dt, { px: player.x, pz: player.z, stage: state.fedStage(), indoor, now: nowMs / 1000 });
+    if (fr && fr.caught) handleFederalRaid();
+  }
+
+  syncDropMarker(false);
+}
+
+// ============================================================
+// INTERAÇÕES
+// ============================================================
+function consumeTouchInteract() {
+  if (performance.now() - touchInteractAt < 260) { touchInteractAt = 0; return true; }
+  return false;
+}
+
+// colisores ativos: apto + rua + carro (opcional) + porta externa (quando fechada)
+function currentColliders(includeVehicle) {
+  const cols = apt.colliders.concat(street.colliders);
+  if (includeVehicle !== false && vehicle) cols.push(...vehicle.getColliders());
+  if (street && !street.isDoorOpen()) {
+    const dc = street.getDoorCollider();
+    if (dc) cols.push(dc);
+  }
+  return cols;
+}
+
+function openComputer() {
+  if (!computer || computer.isOpen || mode !== 'playing' || busy) return;
+  const first = !state.flag('computerOpened');
+  state.setFlag('computerOpened', true);
+  computer.open();
+  if (first) toast('O VANTA iniciou. Digite "help" no terminal ou use os ícones e o dock.', { title: 'VANTA OS', ms: 5200 });
+}
+
+function handleDoor() {
+  if (!street || !player) return;
+  const res = street.toggleDoor(player.x, player.z);
+  if (res === null) {
+    toast('Saia do vão da porta para fechá-la.', { kind: 'warn' });
+    return;
+  }
+  if (audioReady) audio.doorCreak();
+  doorOpenedAt = res ? performance.now() : 0;
+  syncAptDoorLabel();
+  toast(res ? 'Porta aberta. A calçada da rua 9 está logo ali.' : 'Porta fechada.');
+}
+
+async function sleepAtHome() {
+  if (busy || !dayNight || !state) return;
+  busy = true;
+  input.enable(false);
+  input.releaseLock();
+  if (touch) touch.resetRun();
+  await fade(true, 'DORMINDO…');
+  if (audioReady) audio.door();
+  await sleep(650);
+  dayNight.sleepUntilMorning();
+  state.data.time.minutes = dayNight.minutes;
+  state.data.time.day = Math.floor(dayNight.minutes / 1440) + 1;
+  dayNight.apply(true);
+  syncSky(true);
+  announceTimeEvents(state.processTime(dayNight.minutes));
+  await saveGame(false, true);
+  await fade(false);
+  toast('Você dormiu até as 07:00 do dia ' + state.data.time.day + '. Apartamento 04, manhã clara.', { title: 'DORMIR' });
+  busy = false;
+  if (mode === 'playing') {
+    input.enable(true);
+    if (!input.touchMode) input.requestLock();
+  }
+}
+
+function doEnterCar() {
+  if (!vehicle || !player || player.mode === 'drive' || busy) return;
+  if (regionOf(player.x, player.z) !== 'street') return;
+  player.enterCar();
+  touchSetMode('drive');
+  hud._last.mode = '';
+  toast('Sedan em marcha. Acelere, freie, esterce. F: faróis · Q/R: setas · H: buzina · E: sair.', { title: 'SEDAN PRETO', ms: 5200 });
+}
+
+function doExitCar() {
+  if (!player || player.mode !== 'drive') return;
+  // colisores sem os do próprio carro (para o jogador não nascer preso nele)
+  const cols = currentColliders(false);
+  player.exitCar(cols);
+  touchSetMode('walk');
+  world = player.region();
+  hud._last.mode = '';
+}
+
+// ---------- M3: foto do catálogo (tecla C) ----------
+function flashPhoto() {
+  const el = $('#photoFlash');
+  if (!el) return;
+  el.classList.add('on');
+  setTimeout(() => { el.classList.remove('on'); }, 180);
+}
+
+function takePhotoNow() {
+  if (!state || !player || busy) return;
+  const r = state.takePhoto();
+  if (r.ok) {
+    flashPhoto();
+    if (audioReady) { try { audio.confirm(); } catch (e) { /* ignora */ } }
+    toast('Foto "' + r.photo.label + '" salva (qualidade ' + r.photo.quality + '%).' + (r.bareHands ? ' Sem luvas: risco federal +1.' : ''), { title: 'CATÁLOGO', kind: r.bareHands ? 'warn' : undefined });
+  } else {
+    if (audioReady) { try { audio.error(); } catch (e) { /* ignora */ } }
+    toast('Não deu para fotografar: ' + r.reason + '.', { title: 'CATÁLOGO', kind: 'warn' });
+  }
+}
+
+function restOnSofa() {
+  if (!state || !dayNight || busy) return;
+  const r = state.restOnSofa(60);
+  if (!r || !r.ok) return;
+  dayNight.minutes += r.minutes;
+  dayNight.apply(true);
+  state.data.time.minutes = dayNight.minutes;
+  state.data.time.day = Math.floor(dayNight.minutes / 1440) + 1;
+  syncSky(true);
+  announceTimeEvents(state.processTime(dayNight.minutes));
+  if (audioReady) audio.uiClick();
+  toast('Você descansou no sofá por ' + r.minutes + ' min de jogo. Calor ' + Math.round(r.heat) + '% · saciedade ' + Math.round(r.hunger) + '%.', { title: 'APARTAMENTO 04', ms: 5200 });
+}
+
+// ---------- M3: modal de serviços (mercado, lanchonete, EPI & Tech, Correios, oficina) ----------
+const SERVICE_SUBS = {
+  market: 'Comida e mantimentos · Quadra 3',
+  diner: 'Comida pronta · Quadra 3',
+  gear: 'Equipamento · Quadra 4',
+  correios: 'Embalagem e despacho · Quadra 2',
+  oficina: 'Guincho e apoio · Quadra 1'
+};
+
+function svcButton(label, cls, onClick, disabled) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'btn-line ' + (cls || '');
+  b.textContent = label;
+  if (disabled) b.disabled = true;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function serviceShipOpts() {
+  const wanted = state.wantedLevel();
+  return { camerasOn: state.camerasOnCount() > 0, wanted, coldExit: wanted === 0 };
+}
+
+function renderService() {
+  const body = $('#svcBody');
+  if (!body || !servicePoi || !state) return;
+  const poi = POIS.find(p => p.id === servicePoi);
+  if (!poi) { closeService(); return; }
+  const h = escapeHtml;
+  const d = state.data;
+  const titleEl = $('#svcTitle');
+  if (titleEl) titleEl.innerHTML = h(poi.name) + '<small>' + h(SERVICE_SUBS[poi.kind] || 'Serviço do bairro') + '</small>';
+  body.innerHTML = '';
+  const note = (txt, cls) => {
+    const e = document.createElement('div');
+    e.className = 'svc-note ' + (cls || '');
+    e.textContent = txt;
+    body.appendChild(e);
+    return e;
+  };
+  const card = (html) => {
+    const e = document.createElement('div');
+    e.className = 'svc-card';
+    e.innerHTML = html;
+    body.appendChild(e);
+    return e;
+  };
+
+  if (poi.kind === 'market' || poi.kind === 'diner') {
+    const mult = poi.kind === 'diner' ? 1.15 : 1;
+    note('Fome: ' + (100 - Math.round(d.hunger)) + '% · ' + state.hungerLabel() + ' · saldo ' + formatMoney(d.player.money) + (poi.kind === 'diner' ? ' · mesa da lanchonete (+15% no preço, comida quente)' : ' · mercado do bairro'), 'gold');
+    if (poi.kind === 'diner') note('A Lanchonete 24H serve na hora e cobra 15% a mais. O Mercado do Bairro vende mais barato para levar.');
+    for (const item of FOOD_ITEMS) {
+      const price = Math.round(item.price * mult);
+      const full = d.hunger >= 99.5;
+      const can = d.player.money >= price && !full;
+      const c = card('<div class="svc-head"><b>' + h(item.name) + '</b><span class="price">' + h(formatMoney(price)) + '</span></div>' +
+        '<small>' + h(item.desc) + ' · recupera ' + item.hunger + '% de saciedade</small>');
+      c.appendChild(svcButton(full ? 'JÁ ESTÁ SACIADO' : ('COMPRAR E COMER · ' + formatMoney(price)), '', () => {
+        const r = state.eatFood(item.id, { price, place: poi.kind === 'diner' ? 'Lanchonete 24H' : 'Mercado do Bairro' });
+        if (r.ok) {
+          if (audioReady) { try { audio.confirm(); } catch (e) { /* ignora */ } }
+          toast(item.name + ' consumido. Saciedade ' + Math.round(r.hunger) + '%.', { title: poi.name });
+        } else {
+          if (audioReady) audio.error();
+          toast('Não deu para comprar: ' + r.reason + '.', { title: poi.name, kind: 'bad' });
+        }
+        renderService();
+      }, !can));
+    }
+    return;
+  }
+
+  if (poi.kind === 'gear') {
+    note('Equipamento fictício para o trabalho de rua · saldo ' + formatMoney(d.player.money), 'gold');
+    for (const item of GEAR_ITEMS) {
+      const owned = state.hasGear(item.id);
+      const can = d.player.money >= item.price;
+      const c = card('<div class="svc-head"><b>' + h(item.name) + '</b><span class="price">' + (owned ? 'ADQUIRIDO' : h(formatMoney(item.price))) + '</span></div>' +
+        '<small>' + h(item.desc) + '</small>');
+      if (!owned) {
+        c.appendChild(svcButton('COMPRAR · ' + formatMoney(item.price), 'gold', () => {
+          const r = state.buyGear(item.id);
+          if (r.ok) {
+            if (audioReady) { try { audio.confirm(); } catch (e) { /* ignora */ } }
+            toast(item.name + ' comprado. ' + item.desc, { title: 'EPI & TECH', ms: 5200 });
+          } else {
+            if (audioReady) audio.error();
+            toast('Não deu para comprar: ' + r.reason + '.', { title: 'EPI & TECH', kind: 'bad' });
+          }
+          renderService();
+        }, !can));
+      }
+    }
+    return;
+  }
+
+  if (poi.kind === 'correios') {
+    note('Correios fictícios: embalam e despacham os pedidos da sua loja · luvas: ' + (d.gear.gloves ? 'sim' : 'não') +
+      ' · câmeras de rota: ' + state.camerasOnCount() + ' ligada(s) · pacotes em estoque: ' + d.stock.pacotes, 'gold');
+    const open = state.openStoreOrders();
+    if (!open.length) {
+      note('Nenhum pedido aberto agora. Publique anúncios no app Minha Loja (VANTA) e espere os pedidos chegarem com o tempo.');
+    }
+    for (const o of open.slice(0, 4)) {
+      const p = state.previewShipping(o.id, serviceShipOpts());
+      const left = Math.max(0, Math.ceil(o.expiresAt - d.time.minutes));
+      const c = card('<div class="svc-head"><b>' + h(o.buyer) + ' · ' + h(o.title) + '</b><span class="price">' + h(formatMoney(o.total)) + '</span></div>' +
+        '<small>' + o.packs + ' pacote(s) · expira em ' + left + ' min de jogo</small>');
+      if (!p.ok) {
+        const w = document.createElement('div'); w.className = 'svc-risk danger'; w.textContent = 'Envio indisponível: ' + p.reason;
+        c.appendChild(w);
+        continue;
+      }
+      const rows = p.rows.length ? p.rows.map(r => '<div class="ship-row"><span>' + h(r.label) + '</span><b>+' + r.weight + '</b></div>').join('')
+        : '<div class="ship-row"><span>Nenhum fator de risco ativo</span><b>0</b></div>';
+      const info = document.createElement('div');
+      info.innerHTML = '<small>Pagamento ' + h(formatMoney(p.payout)) + ' (pedido ' + h(formatMoney(p.total)) + ' − taxa ' + h(formatMoney(p.fee)) + ')</small>' + rows +
+        '<div class="ship-risk ' + (p.safe ? 'safe' : 'danger') + '">RISCO ' + p.risk + '% · ' + (p.safe ? 'DESPACHO SEGURO' : 'DESPACHO ARRISCADO') + '</div>' +
+        '<small>Calor +' + p.riskHeat + ' · risco federal +' + p.riskFed + '</small>';
+      c.appendChild(info);
+      c.appendChild(svcButton('CONFIRMAR ENVIO · ' + formatMoney(p.payout), 'gold', () => {
+        const r = state.shipOrder(o.id, serviceShipOpts());
+        if (r.ok) {
+          if (audioReady) { try { audio.cash(); audio.packDone(); } catch (e) { /* ignora */ } }
+          toast('Pedido despachado para ' + r.buyer + ': +' + formatMoney(r.payout) + ' (risco ' + r.risk + '%).', { title: 'CORREIOS' });
+        } else {
+          if (audioReady) audio.error();
+          toast('Envio recusado: ' + r.reason + '.', { title: 'CORREIOS', kind: 'bad' });
+        }
+        renderService();
+      }, false));
+    }
+    note('Dica: use luvas, despache com o calor baixo e desligue as câmeras de rota na Central de Câmeras (VANTA) antes de enviar.');
+    return;
+  }
+
+  if (poi.kind === 'oficina') {
+    note('Oficina Rua 9 · saldo ' + formatMoney(d.player.money) + ' · carro em x ' + Math.round(vehicle ? vehicle.x : 0) + ', z ' + Math.round(vehicle ? vehicle.z : 0), 'gold');
+    note('O sedan não quebra, mas se ele ficar preso ou longe, o guincho devolve o carro para a pista em frente ao apto 04.');
+    const busyDrive = player && player.mode === 'drive';
+    const c = card('<div class="svc-head"><b>Guincho até a Rua 9</b><span class="price">R$ 40</span></div><small>Reposiciona o sedan preto na pista, pronto para dirigir.</small>');
+    c.appendChild(svcButton(busyDrive ? 'SAIA DO CARRO PRIMEIRO' : 'CHAMAR GUINCHÃO · R$ 40', 'gold', () => {
+      if (player && player.mode === 'drive') { toast('Saia do carro antes de chamar o guincho.', { kind: 'warn' }); return; }
+      if (!state.addMoney(-40, 'Oficina Rua 9 · guincho')) { toast('Saldo insuficiente para o guincho.', { title: 'OFICINA', kind: 'bad' }); return; }
+      if (vehicle) vehicle.reset(4.5, -5.1, Math.PI / 2, true);
+      d.vehicle.x = 4.5; d.vehicle.z = -5.1; d.vehicle.yaw = Math.PI / 2; d.vehicle.lights = true;
+      if (audioReady) audio.uiClick();
+      toast('Guincho trouxe o sedan preto de volta para a Rua 9.', { title: 'OFICINA RUA 9' });
+      renderService();
+    }, busyDrive || d.player.money < 40));
+    note('Dirigir: acelere com calma, use SHIFT para frear e esterce cedo nas curvas — o carro agora responde melhor em baixa velocidade.');
+    return;
+  }
+
+  note('Serviço disponível em breve.');
+}
+
+function openService(poiId) {
+  if (serviceOpen || busy || !state || mode !== 'playing') return;
+  if (!POIS.some(p => p.id === poiId)) return;
+  serviceOpen = true;
+  servicePoi = poiId;
+  input.enable(false);
+  input.releaseLock();
+  if (touch) { touch.resetRun(); touch.resetStick(); }
+  if (audioReady) audio.uiClick();
+  show('#serviceModal', true);
+  renderService();
+  refreshTouchVisibility();
+}
+
+function closeService() {
+  if (!serviceOpen) return;
+  serviceOpen = false;
+  servicePoi = null;
+  show('#serviceModal', false);
+  if (mode === 'playing' && !busy) {
+    if (!(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen())) {
+      input.enable(true);
+      if (!input.touchMode) input.requestLock();
+    }
+  }
+  refreshTouchVisibility();
+}
+
+async function doInteract(t) {
+  if (!t || busy) return;
+  switch (t.id) {
+    case 'sofa': restOnSofa(); break;
+    case 'computer': openComputer(); break;
+    case 'door':
+    case 'homeDoor': handleDoor(); break;
+    case 'bed': await sleepAtHome(); break;
+    case 'car': doEnterCar(); break;
+    case 'deliver': {
+      const r = state.deliverActive();
+      if (!r.ok) {
+        if (audioReady) audio.orderFail();
+        toast('Não foi possível entregar: ' + r.reason + '.', { title: 'ENTREGA', kind: 'bad' });
+        break;
+      }
+      if (audioReady) audio.delivery();
+      toast('Entrega para ' + r.client + ': +' + formatMoney(r.pay) + ' (bônus de qualidade ' + formatMoney(r.bonus) + '). Calor +' + r.heat + '.', { title: 'ENTREGA FEITA', ms: 5400 });
+      syncDropMarker(false);
+      break;
+    }
+    case 'tv': {
+      const on = !state.flag('tvOn');
+      state.setFlag('tvOn', on);
+      apt.setTv(on);
+      if (audioReady) audio.uiClick();
+      toast(on ? 'TV ligada no canal NÓS 24H.' : 'TV desligada.');
+      break;
+    }
+    case 'lamp': {
+      const on = !state.flag('lampOn');
+      state.setFlag('lampOn', on);
+      apt.setLamp(on);
+      if (audioReady) audio.uiClick();
+      toast(on ? 'Luz do teto acesa.' : 'Luz do teto apagada.');
+      break;
+    }
+    case 'fridge':
+      if (audioReady) audio.door();
+      toast('Geladeira: água, café e uma sobra de ontem. Nada que valha a pena.');
+      break;
+    case 'window':
+      if (audioReady) audio.uiClick();
+      toast('A rua 9 continua molhada e acesa. Lá embaixo, o sedan preto espera na pista.');
+      break;
+    default:
+      if (t.id && String(t.id).startsWith('poi_')) { openService(t.poiId || String(t.id).slice(4)); break; }
+      if (audioReady) audio.uiClick();
+  }
+}
+
+// ============================================================
+// LOOP
+// ============================================================
+function updateMinimap(dt) {
+  if (!minimap || !state || !player) return;
+  const a = state.data.deliveries.active;
+  const ev = state.activeEvent();
+  minimap.update(dt, {
+    px: player.x, pz: player.z,
+    yaw: player.mode === 'drive' && vehicle ? vehicle.yaw : player.yaw,
+    car: vehicle && player.mode !== 'drive' ? { x: vehicle.x, z: vehicle.z, yaw: vehicle.yaw } : null,
+    police: police ? { x: police.x, z: police.z, chasing: police.chasing } : null,
+    crowd: crowd ? { cars: crowd.cars, peds: crowd.peds } : null,
+    feds: feds ? { mode: feds.mode, suv: feds.suv, agents: feds.agents } : null,
+    dropX: a ? a.x : null, dropZ: a ? a.z : null,
+    eventTitle: ev ? ev.title : '',
+    blockName: world === 'apartment' ? 'Apartamento 04' : blockName(player.x),
+    isCameraOff: (id) => state.isCameraOff(id)
+  });
+  minimap.draw();
+}
+
+function updateRegion() {
+  if (!player) return;
+  const reg = player.region();
+  if (reg === world) return;
+  const from = world;
+  world = reg;
+  if (audioReady) audio.setAmbience(reg === 'street' ? 'street' : 'indoor');
+  if (reg === 'street' && from === 'apartment' && !state.flag('wentOutside')) {
+    state.setFlag('wentOutside', true);
+    toast('Rua 9. Chuva fina, neon e o sedan preto estacionado na pista.', { title: 'LADO DE FORA', ms: 5200 });
+  }
+  if (hud) hud._last.mode = '';
+}
+
+function tick() {
+  if (!engine || !scene || !state || !player) return;
+  const dtRaw = engine.getDeltaTime() / 1000;
+  const dt = Math.min(0.06, dtRaw > 0.0001 ? dtRaw : 0.016);
+  const nowMs = performance.now();
+
+  if (mode !== 'playing') return;   // pausa/ajustes/menu: não renderiza nem simula
+
+  // computador aberto: o tempo passa, sistemas rodam, o 3D não é renderizado (economia de bateria)
+  if (computer && computer.isOpen) {
+    advanceTime(dt);
+    state.data.stats.playSeconds += dt;
+    runSystems(dt, nowMs, true);
+    syncSky(false);
+    computer.setClock(state.clock());
+    input.endFrame();
+    return;
+  }
+
+  advanceTime(dt);
+  state.data.stats.playSeconds += dt;
+
+  const now = nowMs / 1000;
+  let target = null;
+
+  if (!busy && !serviceOpen) {
+    // ao dirigir, o carro não colide com os próprios colisores (M3)
+    const colliders = currentColliders(player.mode !== 'drive');
+    player.speedScale = state.moveScale();
+    target = player.update(dt, { colliders, interactables: allInteractables });
+
+    // M3: tecla C tira foto do catálogo (precisa da câmera compacta e de pacotes)
+    if (input.wasCode('KeyC') && player.mode !== 'drive') takePhotoNow();
+
+    if (player.mode === 'drive') {
+      world = 'street';
+      const wantExit = input.wasPressed('interact') || consumeTouchInteract();
+      if (wantExit) doExitCar();
+    } else {
+      updateRegion();
+      if (world === 'street') {
+        // entrega ativa tem prioridade quando o jogador está perto do ponto marcado
+        const a = state.data.deliveries.active;
+        if (a && Math.hypot(player.x - a.x, player.z - a.z) <= 2.9) {
+          target = { id: 'deliver', label: 'Entregar encomenda', key: 'E' };
+        } else if (!target && vehicle && vehicle.root.isEnabled()) {
+          const d = Math.hypot(player.x - vehicle.x, player.z - vehicle.z);
+          if (d < 3.1) target = { id: 'car', label: 'Entrar no sedan preto', key: 'E' };
+        }
+        if (player.currentTarget !== target) player.currentTarget = target;
+      } else {
+        player.currentTarget = target;
+      }
+      const want = input.wasPressed('interact') || consumeTouchInteract();
+      if (want && target) doInteract(target);
+    }
+
+    // porta externa: fecha sozinha após ~6 s se o jogador se afastar (>1,5 m)
+    if (street.isDoorOpen()) {
+      const dDoor = Math.hypot(player.x - APT_DOOR_X, player.z - APT_DOOR_Z);
+      if (doorOpenedAt && nowMs - doorOpenedAt > 6000 && dDoor > 1.5) {
+        street.setDoorOpen(false);
+        doorOpenedAt = 0;
+        syncAptDoorLabel();
+        if (audioReady) audio.doorCreak();
+      }
+    } else {
+      doorOpenedAt = 0;
+    }
+  }
+
+  runSystems(dt, nowMs, false);
+  syncSky(false);
+  street.update(dt, now, { x: player.x, z: player.z });
+  if (crowd) crowd.update(dt, { px: player.x, pz: player.z });
+  updateMinimap(dt);
+
+  computer.setClock(state.clock());
+  hud.update(state, {
+    target: player.currentTarget,
+    mode: player.mode,
+    world,
+    keyLabel: prettyKey(settings.keys.interact),
+    jumpKey: prettyKey(settings.keys.jump),
+    blockName: world === 'apartment' ? 'Apartamento 04' : blockName(player.x),
+    computer: false
+  });
+  scene.render();
+  input.endFrame();
+}
+
+function advanceTime(dt) {
+  if (!dayNight) return;
+  dayNight.update(dt, 1); // 1 segundo real = 1 minuto do jogo
+  state.data.time.minutes = dayNight.minutes;
+  state.data.time.day = Math.floor(dayNight.minutes / 1440) + 1;
+}
+
+// aplica céu/luzes noturnas só quando algo muda de verdade (evita alocar cores por quadro)
+function syncSky(force) {
+  if (!dayNight || !mats) return;
+  const key = (dayNight.onLights ? '1' : '0') + '|' + dayNight.night.toFixed(2);
+  if (!force && key === lastSkyKey) return;
+  lastSkyKey = key;
+  mats.setNight(dayNight.night, dayNight.onLights);
+}
+
+// ============================================================
+// BOOTSTRAP
+// ============================================================
+function init() {
+  // menu de boot
+  hud = new Hud({ keyLabels: () => settings.keys });
+  hud.applySettings(settings);
+  hud.show(false);
+  minimap = new Minimap({});
+  show('#minimapBox', false);
+
+  touch = new TouchControls({
+    input,
+    canvas,
+    onInteract: () => { touchInteractAt = performance.now(); },
+    onPause: () => { if (mode === 'playing' && !(computer && computer.isOpen)) pauseGame(); }
+  });
+  touch.setActive(false);
+  touch.setVisible(false);
+
+  settingsUI = new SettingsUI({
+    getSettings: () => settings,
+    onChange: (s, section) => { applySettings(section); },
+    onClose: (returnTo) => onSettingsClosed(returnTo)
+  });
+
+  menu = new MenuUI({
+    onAction: (act) => { handleMenuAction(act); },
+    onFirstGesture: () => { ensureAudioOnGesture(); }
+  });
+
+  input.onPause = () => {
+    if (mode === 'playing' && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen())) pauseGame();
+  };
+  input.onUnlock = () => {
+    if (mode === 'playing' && !busy && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen())) pauseGame();
+  };
+
+  // botões dos painéis
+  const pauseEl = $('#pause');
+  if (pauseEl) {
+    pauseEl.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-act]');
+      if (!b) return;
+      handlePauseAction(b.dataset.act);
+    });
+  }
+  // M3: modal de serviços (fechar por ×, clique no fundo ou Esc)
+  const svcModal = $('#serviceModal');
+  if (svcModal) {
+    svcModal.addEventListener('click', (e) => {
+      if (e.target === svcModal) closeService();
+      const c = e.target.closest && e.target.closest('#svcClose');
+      if (c) { if (audioReady) audio.uiClick(); closeService(); }
+    });
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && serviceOpen) { e.preventDefault(); closeService(); }
+  });
+  const credits = $('#credits');
+  if (credits) {
+    credits.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-act="close-credits"]');
+      if (!b) return;
+      if (audioReady) audio.uiClick();
+      show('#credits', false);
+    });
+  }
+
+  // salvar ao esconder / fechar
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    if (state && engine) {
+      try { syncForSave(); state.saveSync(); } catch (e) { /* ignora */ }
+      if (mode === 'playing' && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen())) pauseGame();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    if (state && engine) { try { syncForSave(); state.saveSync(); } catch (e) { /* ignora */ } }
+  });
+  window.addEventListener('beforeunload', () => {
+    if (state && engine) { try { syncForSave(); state.saveSync(); } catch (e) { /* ignora */ } }
+  });
+
+  // autosave
+  autosaveTimer = setInterval(() => {
+    if (mode === 'playing' && state && player && !busy) saveGame(false, true);
+  }, 60000);
+
+  // API de depuração (console remoto / testes)
+  window.Blackline = {
+    get state() { return state; },
+    get player() { return player; },
+    get vehicle() { return vehicle; },
+    get computer() { return computer; },
+    get police() { return police; },
+    get street() { return street; },
+    get apt() { return apt; },
+    get mode() { return mode; },
+    get world() { return world; },
+    get settings() { return settings; },
+    get crowd() { return crowd; },
+    get feds() { return feds; },
+    get minimap() { return minimap; },
+    get serviceOpen() { return serviceOpen; },
+    save: (manual) => saveGame(manual !== false),
+    openComputer: () => openComputer(),
+    openApp: (id, opts) => computer && computer.openApp(id, opts),
+    openService: (poiId) => openService(poiId),
+    closeService: () => closeService(),
+    takePhoto: () => takePhotoNow(),
+    restOnSofa: () => restOnSofa(),
+    regionOf,
+    groundY,
+    blockName,
+    stats: () => ({
+      fps: engine ? engine.getFps() : 0, meshes: scene ? scene.meshes.length : 0,
+      materials: scene ? scene.materials.length : 0,
+      mode, world, heat: state ? Math.round(state.data.heat) : 0,
+      wanted: state ? state.wantedLevel() : 0,
+      hunger: state ? Math.round(state.data.hunger) : 0,
+      fedRisk: state ? Math.round(state.data.fedRisk) : 0, fedStage: state ? state.fedStage() : 0
+    })
+  };
+
+  menu.playBoot().then(() => { if (mode === 'boot') mode = 'menu'; });
+}
+
+
+// PWA: service worker opcional (não registra em file:// ou navegadores sem suporte)
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof location !== 'undefined' && /^https?:/.test(location.protocol || '')) {
+  window.addEventListener('load', () => {
+    try { navigator.serviceWorker.register('./sw.js').catch(() => { /* offline opcional */ }); } catch (e) { /* ignora */ }
+  });
+}
+
+init();

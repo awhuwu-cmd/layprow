@@ -1,3 +1,432 @@
-# PROJECT BLACKLINE
+# PROJECT BLACKLINE — M3 (seis quadras, loja, fome e federal)
 
-Build M3 em preparação.
+Simulador de vida dupla em primeira pessoa, 3D, em português brasileiro.
+Você vive **lok3s** no Apartamento 04, na Rua 9: usa o **VANTA** (sistema
+operacional fictício dentro do jogo), compra lotes de fornecedores, prepara
+pacotes, publica anúncios na sua loja, despacha nos Correios, controla o
+**calor** antes que a viatura te alcance e tenta não chamar atenção da
+**federal** enquanto apaga registros no Banco Atlas fictício.
+
+> Tudo é ficção: VANTA, VETKA, rede NÓS, VAZIO, CORVINA, MERIDIANO, Banco Atlas,
+> fornecedores, contratos, valores, VPN, câmeras e "sobrecargas" são mecânicas
+> abstratas inventadas. Nenhum sistema, banco, serviço ou alvo real é acessado
+> ou ensinado. "Fugir do FBI" aqui significa só controlar fatores de risco
+> dentro do jogo.
+
+---
+
+## Como rodar
+
+O jogo não tem etapa de build: são arquivos estáticos (ES Modules + Babylon.js
+embutido em `vendor/`). Sirva a pasta `Download` por HTTP e abra no navegador:
+
+```sh
+cd /storage/emulated/0/Download
+python3 -m http.server 8765 --bind 0.0.0.0
+```
+
+- Jogo: `http://localhost:8765/project-blackline/`
+- Abertura (VETKA): `http://localhost:8765/splash-screen-v3/` (o link **JOGAR** abre o jogo)
+
+No celular, use o navegador (Chrome recomendado) no mesmo aparelho. O jogo foi
+feito para **paisagem**: em pé aparece a tela "GIRE O APARELHO". Também dá para
+instalar como PWA (manifest + service worker + ícones).
+
+### PWA e APK
+
+- **PWA:** `manifest.webmanifest`, `sw.js` (cache `blackline-m3-v0.3.0`) e `icons/`
+  estão prontos e são servidos junto com o jogo.
+- **Pasta `www/` do Capacitor:**
+  ```sh
+  sh scripts/prepare-www.sh     # ou: npm run prepare:www
+  ```
+  O bit de execução não persiste neste armazenamento; use `sh`/npm em vez de `./`.
+- **APK:** o projeto Capacitor está configurado (`capacitor.config.json`,
+  dependências e scripts em `package.json`), mas **nenhum APK foi gerado aqui**:
+  o ambiente não tem JDK, Android SDK/aapt2, Gradle nem npm, e o espaço livre
+  (~552 MB) não comporta o toolchain. Passo a passo, bloqueios e checklist em
+  [`docs/APK.md`](docs/APK.md).
+
+> O agente não consegue ver a tela, ouvir o áudio nem tocar no aparelho neste
+> ambiente. O M3 foi validado por testes automáticos (ver "Testes"), não por
+> inspeção visual/áudio/toque em dispositivo real. Se alguma tela ou som falhar,
+> abra o console remoto (`chrome://inspect`) e envie a mensagem; `window.Blackline`
+> expõe estado, jogador, carro, mundo, feds, minimapa e `stats()`.
+
+---
+
+## O que mudou no M3
+
+- **Mapa maior:** avenida com **6 quadras** (x de −150 a 150 m) e streaming por
+  chunks (raio 62 m; a Quadra 4 do apartamento fica sempre ativa). A pista vai
+  até x ±146 m e a viatura patrulha todo esse trecho.
+- **Rua viva:** 5 pontos de serviço interativos (**Oficina Rua 9**, **Correios**,
+  **Mercado do Bairro**, **Lanchonete 24H**, **EPI & Tech**), 6 câmeras de rota
+  com LED, **8 carros e 8 pedestres** NPC circulando.
+- **Fome leve e mercado:** saciedade cai devagar (mais rápido andando/correndo),
+  comida no Mercado do Bairro ou na Lanchonete 24H (+15%), e fome forte reduz o
+  ritmo a pé. O **sofá** agora é funcional: descansa 1 h de jogo, reduz um pouco
+  o calor e avança o relógio.
+- **Fornecedores → loja → Correios:** app **Fornecedores** (3 catálogos com
+  prazo, qualidade, risco e desconto em evento), app **Minha Loja** (fotos do
+  catálogo, até 6 anúncios, preço/pacotes, pausar/ativar/remover, pedidos de
+  compradores, prévia de despacho e histórico) e despacho também pelo serviço
+  dos Correios na rua. A vitrine fictícia **Mercado Bairro** no navegador lista
+  outros vendedores e os seus anúncios ativos.
+- **Câmera de fotos e luvas:** EPI & Tech vende luvas descartáveis (R$ 90) e
+  câmera compacta (R$ 180). Com a câmera, `C` no teclado (ou **TIRAR FOTO** no
+  app) fotografa pacotes para o catálogo; luvas melhoram a qualidade e reduzem
+  rastro.
+- **Central de Câmeras:** com pelo menos 1 nó VPN, desliga temporariamente cada
+  uma das 6 câmeras de rota por 120 min de jogo (cada desligamento soma +1 de
+  risco federal). Câmeras desligadas reduzem o risco no despacho.
+- **Registros, Banco Atlas e risco federal:** ser abordado pela polícia grava
+  nome/rosto num banco fictício. O site **Banco Atlas** (no navegador) mostra
+  risco, estágio federal, registros e 7 fatores; o **expurgo** é um mini-game
+  abstrato de 14 s para apagar os registros. Sucesso apaga os registros, reduz
+  calor (−40) e risco federal (−30); falhar soma +14 federal e +8 de calor;
+  cancelar não gasta a tentativa. Há espera de 10 min de jogo entre tentativas.
+- **Federal em cena:** SUV e 4 agentes com skins distintas; estágio 2 observa,
+  estágio 3 persegue na rua, estágio 4 cerca a porta do Apartamento 04. Eles
+  nunca prendem dentro do apto; se interceptarem na rua, há multa/acordo,
+  apreensão de pacotes e o risco volta para 22%.
+- **Carros, viatura e giroflex:** sedan mais fácil de dirigir (esterço maior,
+  aceleração ajustada), colisão de parede que não atravessa, colisores do
+  próprio carro ignorados; viatura com patrulha estendida, antecipação de alvo
+  (lead de 0,35 s), desistência quando você entra no apto, raios de captura
+  distintos a pé/no carro e giroflex de 3 fases.
+- **Minimapa e HUD:** minimapa semi-transparente com câmera suavizada
+  (exponencial), desenhando carros, pedestres, polícia, federais, câmeras,
+  entrega e eventos; chips de fome, risco federal e quadra no HUD.
+- **VANTA reorganizado:** desktop com 3 grupos (**OPERAÇÃO**, **REDE**,
+  **SISTEMA**) e 12 ícones com glifo, nome e descrição; novos apps
+  Fornecedores, Minha Loja e Central de Câmeras, badges de pedidos/loja/câmeras;
+  terminal com `fornecedores`, `loja`, `cameras`, `banco`, `net loja`,
+  `net atlas` e `status` ampliado.
+- **Interface:** botões grandes de padrão moderno, modais de serviço, novo CSS
+  do VANTA, banner de versão `v0.3.0` e `VANTA OS 1.0.0`.
+- **Eventos dinâmicos:** 6 eventos do bairro (Festa na Rua 9, Estoque curto,
+  Operação nos Correios, Feira de fornecedores, Blitz na avenida, Calmaria) que
+  alteram demanda, preço, risco de despacho, desconto de fornecedores ou calor.
+- **Estado v3:** saves v1/v2 são migrados automaticamente; chaves internas de
+  save/DB continuam `blackline`.
+
+### Base M2 preservada
+
+Mundo contínuo sem carregamento, porta funcional, pulo e joystick flutuante,
+encomendas com selagem, rede NÓS com feed/mercado VPN/sites rivais VAZIO,
+CORVINA e MERIDIANO, mini-game de sobrecarga, calor/procurado, ciclo dia/noite,
+chuva, áudio sintetizado, pausa, ajustes e save continuam funcionando.
+
+---
+
+## Controles
+
+### Teclado e mouse
+| Ação | Padrão | Observação |
+|---|---|---|
+| Andar | `W A S D` | setas podem ser remapeadas |
+| Olhar | mouse | clique na tela para capturar o mouse (pointer lock) |
+| Correr | `Shift` | a pé |
+| Pular | `Espaço` | também no botão de toque |
+| Interagir / entrar e sair do carro | `E` | o prompt aparece perto do alvo |
+| Foto do catálogo | `C` | a pé, com câmera comprada e ao menos 1 pacote selado |
+| Pausa | `Esc` | também pausa ao soltar o mouse; fecha serviço aberto |
+| Acelerar / Ré | `W` / `S` | no sedan |
+| Esterçar | `A` / `D` | no sedan |
+| Freio de mão | `Shift` | no sedan |
+| Faróis | `F` | no sedan |
+| Seta esquerda / direita | `Q` / `R` | no sedan |
+| Buzina | `H` | no sedan |
+
+Teclas remapeáveis em **Configurações → Controles** (clique na tecla, aperte a
+nova; `Esc` cancela; conflito troca as teclas). No carro, `Espaço` não pula e
+`Q`/`R` ficam fixas para as setas.
+
+### Toque (celular)
+- **Joystick flutuante**: toque na metade esquerda; o joystick nasce no ponto do
+  dedo e move o jogador (ou acelera/reverte no carro).
+- **Arrastar na tela** (lado direito): olhar.
+- **CORRER / FREIO**: alterna correr a pé ou freio de mão no carro.
+- **PULAR**: pula a pé (some no modo carro).
+- **E / SAIR**: interage, entra e sai do carro, entrega encomenda, abre serviços e o computador.
+- **II**: pausa.
+- Não há botão de toque dedicado para foto: use **Minha Loja → TIRAR FOTO**.
+- Em **Configurações → HUD**: `Automático`, `Sempre` ou `Desligado`.
+
+### Computador (VANTA)
+- Abre com `E` perto do computador. `Esc` (ou **DESLIGAR**) fecha; se houver
+  janela maximizada, o primeiro `Esc` restaura a janela.
+- Desktop em 3 grupos: **OPERAÇÃO** (Encomendas, Fornecedores, Minha Loja,
+  Central de Câmeras), **REDE** (Navegador, Mensagens) e **SISTEMA** (Terminal,
+  Arquivos, Carteira, Diário, Monitor, Ajustes). Dock com os 12 atalhos.
+- Janelas: arraste pela barra de título; redimensione pelo canto inferior
+  direito; maximize/restaure pelo botão, duplo toque/clique no título ou `Esc`.
+- Terminal (VANTA OS 1.0.0): `help`, `ls`, `cd`, `pwd`, `cat`, `tree`, `open`,
+  `fornecedores`, `loja`, `cameras`, `banco`, `wallet`, `net`, `status`, `note`,
+  `theme`, `save`, `history`, `echo`, `vanta`, `man`, `exit`… (`TAB` completa,
+  `↑/↓` navega histórico).
+- `net`: `feed`, `mercado`, `loja`/`bairro`, `atlas`/`banco`, `vazio`,
+  `corvina`, `meridiano`.
+- Apps (11 + Terminal): Arquivos, Mensagens, Carteira, **Encomendas**,
+  **Fornecedores**, **Minha Loja**, **Central de Câmeras**, Monitor, Diário,
+  Ajustes e Navegador (rede NÓS com feed, mercado, **Mercado Bairro** e
+  **Banco Atlas**).
+
+---
+
+## Cadeia de objetivos (M2 + M3)
+
+O HUD mostra o objetivo atual; o Diário repete a lista. Os passos M2 continuam
+válidos (ligar o PC, ler/responder Íris, pagar aluguel, abrir a rede NÓS, sair,
+dirigir, preparar lote, fazer entrega, comprar VPN e testar sobrecarga). Em M3
+o fluxo de negócio ganha:
+
+1. **Comprar equipamento** na EPI & Tech (Quadra 4): luvas e câmera compacta.
+2. **Pedir lote a um fornecedor** no app Fornecedores (chega com o relógio do jogo).
+3. **Selar pacotes** no app Encomendas (ou usar insumos de lotes de fornecedor).
+4. **Fotografar** com `C` ou pelo botão TIRAR FOTO da Minha Loja.
+5. **Publicar um anúncio** com título, preço (R$ 8–600), 1–4 pacotes por pedido
+   e uma foto disponível.
+6. **Aguardar pedidos** de compradores (eventos do bairro aumentam a demanda).
+7. **Conferir o despacho** nos Correios ou na Minha Loja: veja taxa, líquido,
+   risco e fatores ativos (luvas, câmeras, evento, procurado, saída vigiada).
+8. **Desligar câmeras de rota** na Central de Câmeras (exige VPN; duram 120 min).
+9. **Despachar** e receber o pagamento líquido; cuidar do calor e do risco federal.
+10. **Se for abordado**, o registro de nome/rosto entra no Banco Atlas: use o
+    expurgo (com VPN) para apagá-lo e reduzir calor/risco federal.
+11. **Observar os federais:** estágio 2 = monitoramento; 3 = perseguição;
+    4 = cerco na porta do apto. Dormir/ficar no apto não prende, mas o cerco
+    espera na porta.
+
+Extras M2/M3: cama, sofá, TV, luz do teto, geladeira, janela, computador,
+oficina (guincho R$ 40), lanchonete, mercado, EPI & Tech, Correios, minimapa,
+chuva, carros e pedestres NPC, eventos do bairro e chuva.
+
+---
+
+## Sistemas M3
+
+### Mundo, chunks e POIs
+- Limites do mundo: `x` de −150 a 150; `z` de −19,2 a 11,0. Streaming por chunks
+  de 50 m: Q1 Oficina (−150..−100), Q2 Correios (−100..−50), Q3 Mercado
+  (−50..0), Q4 Apto 04 (0..50, sempre ativa), Q5 Clube (50..100), Q6 Posto
+  (100..150). Chunk é ativado quando `|x − centro| ≤ 62`.
+- POIs interativos: Oficina Rua 9 (−122, −9,4), Correios (−70, −9,4), Mercado
+  do Bairro (−36, −9,4), Lanchonete 24H (−18, 9,4), EPI & Tech (24, 9,4).
+- Câmeras de rota: 6 postes com LED vermelho (ligada) ou verde (desligada) nas
+  quadras 1–6; `street.setCameraOff(id, bool)` troca o LED e o app Central de
+  Câmeras mantém o estado até `minutos + 120`.
+
+### Fome, comida, sofá e ritmo
+- Saciedade começa em 80 (HUD `FOME 20%`). `tickHunger` perde 0,006/s real
+  (×1,35 em movimento). Faixas: `SACIADO` ≥ 70, `FOME LEVE` ≥ 35, `FAMINTO` ≥ 15,
+  `SEM ENERGIA` < 15. Abaixo de 18 a pé o ritmo cai para 0,9×; em 0, 0,78×.
+- Comida: Café R$ 12 (+14), Lanche R$ 24 (+28), Marmita R$ 42 (+46), Cesta
+  R$ 68 (+74). Na Lanchonete 24H os preços têm +15%; no Mercado do Bairro, não.
+- Sofá (`E`): descansa 60 min de jogo, reduz o calor em 3 e gasta um pouco da
+  saciedade (60 × 0,03), avançando o relógio e processando eventos/entregas.
+
+### Equipamento e fotos
+- Luvas descartáveis R$ 90: qualidade da foto +10 e reduzem risco no manuseio
+  (com luvas, selar/fotografar/despachar não rende risco federal por luvas).
+- Câmera compacta R$ 180: libera `C` e o botão TIRAR FOTO.
+- `takePhoto`: qualidade 58–88 + bônus de luvas (+10), limitada a 40–100;
+  rótulos ciclam `Pacote selado`, `Lote dourado`, `Edição limitada`,
+  `Combo semanal`; até 8 fotos. Sem luvas, +1 de risco federal.
+
+### Fornecedores
+- **Lotes do Sul:** R$ 120, 12 insumos, +0% qualidade, risco 3, chega em 25 min.
+- **Norte Prime:** R$ 190, 12 insumos, +12% qualidade, risco 7, chega em 45 min.
+- **Express Lab:** R$ 260, 14 insumos, +18% qualidade, risco 12, chega em 15 min.
+- Até 3 pedidos em rota; o lote chega sozinho com o relógio do jogo (inclusive
+  ao reabrir a campanha). O pedido soma calor (`round(risco × 0,5)`) e risco 12
+  ou mais soma +1 federal. O evento Feira de fornecedores dá 18% de desconto.
+- `processTime` também faz chegar lote, expira entrega/pedido, inicia/termina
+  evento, gera pedidos da loja e aplica risco federal passivo.
+
+### Minha Loja e Mercado Bairro
+- Até 6 anúncios; título 2–40 caracteres; preço R$ 8–600; 1–4 pacotes por
+  pedido; cada anúncio usa uma foto livre.
+- Pedidos de compradores (10 nomes fictícios) surgem com o tempo: preço unitário
+  = `preço × modificador do evento × bônus da foto`, total = unitário × pacotes,
+  validade 50–90 min de jogo. Até 6 pedidos abertos; pedidos parados expiram.
+- **Mercado Bairro** (aba do navegador): mostra 12 anúncios de 6 vendedores NPC
+  (atualizados a cada 20 min de jogo) e, abaixo, seus anúncios ativos e pedidos
+  abertos. Também há `npcMarket` no estado para consulta/testes.
+
+### Correios: prévia e despacho
+- Taxa fixa: R$ 8 + R$ 4 por pacote. Líquido = total do pedido − taxa.
+- Risco (0–100%): sem luvas +12; câmeras de rota ativas +9 (× risco de câmera
+  do evento); evento com risco de envio > 1 acrescenta `(riscoEvento − 1) × 30`;
+  procurado pela polícia +8 × nível (até 3); saída vigiada +4. O total é
+  multiplicado pelo risco de envio do evento.
+- `RISCO ≤ 8%` é despacho seguro. Calor sobe `round(risco × 0,5)` e risco
+  federal `round(risco × 0,4)`. O despacho baixa os pacotes, credita o líquido,
+  registra venda/receita e entra no histórico (últimos 12).
+- O mesmo despacho pode ser feito pelo modal do serviço Correios na rua.
+
+### Câmeras, registros e Banco Atlas
+- `disableCamera(id)`: exige VPN ≥ 1, desliga por 120 min de jogo, marca a flag
+  e soma +1 de risco federal; não pode desligar a mesma câmera duas vezes.
+- Cada abordagem policial grava um registro (até 8) com nível, multa, hora e
+  status. `caughtByPolice` aplica multa `80 + 70 × nível`, zera pacotes, reduz o
+  calor para 8 e soma `3 + 2 × nível` de risco federal.
+- Risco federal (0–100): 12 → `MONITORADO`, 34 → `INVESTIGADO`, 58 →
+  `MANDADO EMITIDO`, 82 → `CERCO NA PORTA`. Sem registros, calor baixo e risco
+  > 0, ele cai lentamente com o tempo.
+- **Expurgo (Banco Atlas):** requer VPN, ao menos 1 registro e 10 min de jogo
+  desde a última tentativa. Mini-game abstrato de 14 s com faixa de 24%: 3
+  passos com 1 nó VPN (2 passos com 2 ou mais nós); cada erro tira 1,5 s.
+  Sucesso apaga os registros ativos, reduz calor em 40 e risco federal em 30;
+  falha soma +14 federal e +8 de calor; cancelar não conta tentativa.
+
+### Fatores de risco federal (dentro da ficção)
+1. Nome ou rosto no registro do banco (cada registro ativo).
+2. Manusear pacotes sem luvas.
+3. Passar pelas câmeras de rota com pacotes.
+4. Despachar nos Correios sem proteção (sem luvas ou com câmeras ligadas).
+5. Calor alto (nível 3+, calor ≥ 48).
+6. Catálogo descuidado: 3 ou mais pedidos abertos parados na loja.
+7. Invadir o banco (expurgo) e falhar.
+
+### Polícia e federais
+- Viatura: patrulha em loop por x ±146 m, acelera/freia, antecipa o alvo em
+  0,35 s, captura a 2,4 m (a pé) ou 3,4 m (no carro), desiste dentro do apto,
+  aplica cooldown de 5 s e usa giroflex de 3 fases.
+- Federais (`src/world/feds.js`): SUV + 4 agentes. Estágio 0–1 escondidos;
+  estágio 2 observam em postos; estágio 3 perseguem na rua; estágio 4 cercam a
+  porta do apto 04. Dentro do apartamento não prendem. Ao interceptar:
+  `federalRaid` aplica multa/acordo (R$ 300 + R$ 150 × estágio, limitado ao
+  saldo), apreende pacotes, encerra pedidos abertos da loja como apreendidos,
+  reduz o calor ao máximo de 10 e fixa o risco federal em 22.
+
+### Eventos dinâmicos
+- Começam por volta de 21:50 (primeiro evento) e duram 60–95 min de jogo;
+  depois de terminar, o próximo surge em 55–95 min. Efeitos:
+  Festa na Rua 9 (demanda +55%, preço +8%), Estoque curto na cidade (+35%
+  demanda, +18% preço), Operação nos Correios (risco de envio ×1,55, câmeras
+  ×1,2, fed +), Feira de fornecedores (−18% nos lotes), Blitz na avenida (calor
+  +, câmeras ×1,35, fed +), Calmaria no bairro (demanda −15%, preço −4%, risco
+  de envio ×0,85).
+
+### Minimapa e HUD
+- Minimapa 180×110, fundo semi-transparente, câmera exponencial
+  (`1 − exp(−6·dt)`), desenha avenida, quadras, pontos de serviço, câmeras
+  (ligadas/desligadas), polícia, federais, carros, pedestres, entrega e evento.
+  Rótulo mostra a quadra atual e uma linha extra mostra o evento ativo.
+- HUD ganhou chips de fome, risco federal e quadra, além de relógio, calor com
+  estrelas, saldo, modo e prompt de interação.
+
+---
+
+## Estrutura do projeto
+
+```
+project-blackline/
+├── index.html            shell: canvas, menu, HUD M3, pausa, ajustes, VANTA, serviço, CSS
+├── manifest.webmanifest  metadados PWA (paisagem, fullscreen, pt-BR, ícones)
+├── sw.js                 service worker offline (cache blackline-m3-v0.3.0)
+├── icons/                ícones SVG/PNG do PWA
+├── capacitor.config.json configuração Capacitor (webDir www)
+├── vendor/babylon.js     Babylon.js 9.40.0 (UMD, Apache-2.0)
+├── scripts/
+│   └── prepare-www.sh    monta www/ para o Capacitor (rodar com sh)
+├── src/
+│   ├── main.js           orquestrador: boot → menu → campanha, loop, interação, M3, save
+│   ├── core/
+│   │   ├── config.js     constantes, padrões, qualidades, teclas (v0.3.0/M3)
+│   │   ├── state.js      GameState v3 + migração + IndexedDB/localStorage + regras M2/M3
+│   │   ├── input.js      teclado/mouse/pointer lock + toque (inclui pulo)
+│   │   ├── audio.js      AudioEngine (Web Audio, sons M1 + M2 sintetizados)
+│   │   ├── time.js       DayNight (céu, luz, névoa, relógio, fases)
+│   │   └── ui.js         helpers de DOM, toast, fade, formatação
+│   ├── data/
+│   │   ├── m3.js         quadras, POIs, câmeras, comida, EPI, fornecedores, eventos, risco federal
+│   │   ├── fs.js         sistema de arquivos fictício (/home/lok3s)
+│   │   ├── messages.js   conversas, feed e mercado
+│   │   └── network.js    catálogo de estoque, VPN, sites rivais e pontos de entrega
+│   ├── world/
+│   │   ├── worldmap.js   limites, spawns, região, altura do chão e quadras
+│   │   ├── materials.js  texturas procedurais e materiais compartilhados
+│   │   ├── apartment.js  Apartamento 04 (embutido em z=-15,25) com 8 interativos
+│   │   ├── street.js     Rua 9 em 6 chunks, POIs, câmeras, streaming, chuva, porta, marcador
+│   │   ├── crowd.js      8 carros e 8 pedestres NPC (loop e animação simples)
+│   │   ├── vehicle.js    sedan preto + física arcade ajustada
+│   │   ├── police.js     viatura: patrulha estendida, perseguição, giroflex 3 fases, captura
+│   │   ├── feds.js       SUV + 4 agentes federais (observar/perseguir/cercar)
+│   │   └── player.js     jogador em 1ª pessoa, pulo, colisão, região, ritmo e carro
+│   └── ui/
+│       ├── menu.js       menu principal, pausa e boot
+│       ├── hud.js        HUD: relógio, calor, fome, federal, quadra, modo, objetivo
+│       ├── minimap.js    minimapa semi-transparente e suavizado
+│       ├── touch.js      joystick flutuante + botões de toque
+│       ├── settings.js   painel de configurações
+│       ├── terminal.js   terminal do VANTA (lok3s@vanta, VANTA OS 1.0.0)
+│       ├── apps.js       apps do VANTA: M2 + Fornecedores, Minha Loja, Câmeras, Mercado Bairro, Banco Atlas
+│       └── computer.js   desktop em 3 grupos, 12 ícones, badges e janelas
+├── tests/
+│   ├── smoke.cjs         suíte headless M3 (Node + NullEngine + shim DOM)
+│   └── dom-shim.cjs      DOM mínimo para testar apps/janelas sem navegador
+├── docs/                 ARQUITETURA.md, ROADMAP.md, ASSETS.md, PERFORMANCE.md, APK.md
+├── package.json          versão 0.3.0 + scripts (teste, prepare:www, Capacitor)
+├── vite.config.js        configuração preparada para migração futura
+└── tsconfig.json         configuração preparada para TypeScript
+```
+
+Observação honesta sobre a stack: o plano original previa TypeScript + Vite +
+Capacitor com build npm. Neste ambiente não há `npm`, Vite, TypeScript, JDK nem
+Android SDK. Por isso o M3 roda **sem build** (JavaScript ESM + Babylon UMD); os
+arquivos de configuração e o scaffold Capacitor ficam prontos para a migração.
+
+---
+
+## Testes
+
+```sh
+cd /storage/emulated/0/Download/project-blackline
+node --check src/main.js        # ou todos os arquivos de src/ e tests/
+node tests/smoke.cjs            # ou: npm test (quando houver npm)
+```
+
+`tests/smoke.cjs` usa o `NullEngine` do Babylon para montar o mundo real e um
+shim de DOM para exercitar os apps e janelas do VANTA. Cobre, além de toda a
+base M2:
+
+- M3 mundo: 6 chunks, streaming e limites, 5 POIs, porta, sofá, LEDs das câmeras;
+- Crowd: carros/pedestres, wrap, clamp de dt, pernas e ligar/desligar;
+- Feds: idle, observar, perseguir, cerco na porta, captura, cooldown e beacon;
+- fome, comida, sofá, equipamento, fotos e selagem M3;
+- fornecedores, chegadas por `processTime`, eventos, mercado NPC, anúncios,
+  pedidos, prévia de despacho, risco e Correios;
+- câmeras, registros, risco federal, estágios, expurgo do banco (sucesso, falha,
+  cancelamento, cooldown) e `federalRaid`;
+- minimapa (conversão, suavização, desenho, visibilidade, resize, null-safe);
+- chips do HUD (fome, federal, quadra);
+- sedan/jogador/polícia M3 (esterço, colisão, ritmo, patrulha, perseguição,
+  raios, cooldown, giroflex de 3 fases, reset);
+- apps Fornecedores, Minha Loja, Central de Câmeras, Mercado Bairro e Banco Atlas;
+- terminal M3, desktop em grupos/badges, PWA/manifest/sw/capacitor/scripts;
+- render headless com apartamento e rua habilitados juntos e descarte limpo.
+
+Último resultado: **1025 passaram, 0 falharam** (`node tests/smoke.cjs`).
+
+O que os testes **não** cobrem: renderização visual em GPU/WebView, aparência dos
+modelos, skins/animações dos federais, layout real em telas pequenas, áudio em
+aparelho físico, pointer lock, toque multitoque real, desempenho em celular e a
+instalação/execução de um APK. Isso precisa ser conferido no aparelho.
+
+---
+
+## Limites conhecidos e próximos passos
+
+- **APK:** ainda não gerado; veja `docs/APK.md` para o bloqueio e o passo a passo.
+- **Sem verificação em aparelho real** nesta etapa (visual, áudio, toque, WebView).
+- Ainda não há rotinas de NPC por horário, pathfinding, trânsito com faixas
+  completo, interiores de comércio, facções, investigação narrativa ou finais
+  múltiplos — estão no roadmap (M4+).
+- O áudio é 100% sintetizado; não há arquivos de música ou efeitos gravados.
+- O código continua em JavaScript ESM sem bundler; TypeScript/Vite permanecem
+  preparados para uma migração futura.
+- Veja `docs/ROADMAP.md`, `docs/ARQUITETURA.md`, `docs/PERFORMANCE.md`,
+  `docs/ASSETS.md` e `docs/APK.md`.

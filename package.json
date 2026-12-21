@@ -1,0 +1,27 @@
+{
+  "name": "project-blackline",
+  "version": "0.3.0",
+  "private": true,
+  "description": "PROJECT BLACKLINE — simulador de vida dupla em primeira pessoa (M3: 6 quadras, fome, fornecedores, loja, câmeras, banco fictício, federais, PWA/APK)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "check": "tsc --noEmit",
+    "test": "node tests/smoke.cjs",
+    "prepare:www": "sh scripts/prepare-www.sh",
+    "cap:add": "cap add android",
+    "cap:sync": "sh scripts/prepare-www.sh && cap sync android"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.1.0",
+    "@capacitor/cli": "^6.1.0",
+    "@capacitor/core": "^6.1.0",
+    "typescript": "^5.6.0",
+    "vite": "^5.4.0"
+  },
+  "dependencies": {
+    "babylonjs": "^9.40.0"
+  }
+}

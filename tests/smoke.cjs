@@ -1,0 +1,2575 @@
+// Teste headless (Node) do M2 — mundo contínuo, encomendas, VPN/sites, calor/polícia e apps do VANTA.
+// Usa NullEngine do Babylon e um shim mínimo de DOM. Não substitui o teste visual/áudio/toque no aparelho.
+'use strict';
+
+// ---------- shims de navegador ----------
+function makeCtx2D() {
+  const grad = { addColorStop() {} };
+  const base = {
+    canvas: null,
+    measureText: (t) => ({ width: String(t).length * 8 }),
+    createLinearGradient: () => grad,
+    createRadialGradient: () => grad,
+    createPattern: () => null,
+    getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(Math.max(1, w * h * 4)), width: w, height: h }),
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(Math.max(1, w * h * 4)), width: w, height: h }),
+    isPointInPath: () => false
+  };
+  return new Proxy(base, {
+    get(t, p) {
+      if (p in t) return t[p];
+      return () => undefined;
+    },
+    set(t, p, v) { t[p] = v; return true; }
+  });
+}
+
+class OffscreenCanvasShim {
+  constructor(w, h) { this.width = w; this.height = h; this.style = {}; this._ctx = null; }
+  getContext() { if (!this._ctx) this._ctx = makeCtx2D(); return this._ctx; }
+  remove() {}
+  addEventListener() {}
+  removeEventListener() {}
+  getBoundingClientRect() { return { left: 0, top: 0, width: this.width, height: this.height }; }
+}
+global.OffscreenCanvas = OffscreenCanvasShim;
+global.window = global;
+global.self = global;
+global.innerWidth = 800;
+global.innerHeight = 600;
+global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+if (typeof global.addEventListener !== 'function') global.addEventListener = () => {};
+if (typeof global.removeEventListener !== 'function') global.removeEventListener = () => {};
+if (!global.navigator) Object.defineProperty(global, 'navigator', { value: { maxTouchPoints: 0, userAgent: 'node-smoke' }, configurable: true });
+
+const { installDOM } = require('./dom-shim.cjs');
+const document = installDOM();
+
+require('../vendor/babylon.js');
+
+// ---------- micro framework ----------
+let pass = 0, fail = 0;
+const failures = [];
+function ok(cond, msg) {
+  if (cond) { pass++; return true; }
+  fail++; failures.push(msg); console.log('  ✗ ' + msg); return false;
+}
+function section(name) { console.log('\n== ' + name + ' =='); }
+function errMsg(e) { return String(e && e.stack ? e.stack : e).split('\n').slice(0, 4).join(' | '); }
+
+function makeAudioSpy() {
+  const calls = [];
+  const spy = new Proxy({}, {
+    get(t, p) {
+      if (p === '__calls') return calls;
+      if (p === 'count') return (name) => calls.filter(c => c[0] === name).length;
+      return (...args) => { calls.push([p, ...args]); };
+    }
+  });
+  return spy;
+}
+
+function mkId(tag, id, parent) {
+  const e = document.createElement(tag);
+  if (id) e.id = id;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function findBtn(root, re) {
+  return root.querySelectorAll('button').find(b => (re instanceof RegExp ? re.test(b.textContent) : b.textContent.includes(re)));
+}
+
+(async () => {
+  // ============ MAPA CONTÍNUO ============
+  section('Mapa contínuo — região e altura do chão');
+  const { APT_ORIGIN } = await import('../src/world/apartment.js');
+  const { regionOf, groundY, WORLD_BOUNDS, APT_SPAWN, STREET_SPAWN } = await import('../src/world/worldmap.js');
+  ok(APT_ORIGIN.x === 0 && APT_ORIGIN.y === 0.04 && APT_ORIGIN.z === -15.25, 'APT_ORIGIN em (0, 0.04, -15.25)');
+  ok(APT_SPAWN.x === 2.2 && Math.abs(APT_SPAWN.z - (-13.35)) < 1e-9, 'spawn do apto em coordenadas do mundo (z=-13.35)');
+  ok(WORLD_BOUNDS.minX === -150 && WORLD_BOUNDS.maxX === 150 && WORLD_BOUNDS.minZ === -19.2 && WORLD_BOUNDS.maxZ === 11.0, 'limites do mundo contínuo (6 quadras ±150)');
+  ok(regionOf(0, -13) === 'apartment' && regionOf(3.0, -11.5) === 'apartment', 'interior do apto é região apartment');
+  ok(regionOf(3.0, -11.49) === 'street' && regionOf(8, -13) === 'street' && regionOf(0, 0) === 'street', 'rua é região street');
+  ok(regionOf(0, -19.5) === 'street' && regionOf(5, -13) === 'street', 'fora dos limites do apto é rua');
+  ok(groundY(0, -13) === 0.04 && groundY(20, 8) === 0.04 && groundY(20, -8) === 0.04, 'piso do apto e calçadas em y=0.04');
+  ok(groundY(20, 0) === 0 && groundY(20, 6.8) === 0 && groundY(20, 7) === 0.04, 'pista em y=0 e calçada a partir de |z|>=6.9');
+  ok(STREET_SPAWN.x === 3.0 && Math.abs(STREET_SPAWN.z + 9.8) < 1e-9, 'spawn da rua em (3.0, -9.8)');
+
+  // ============ MUNDO 3D (NullEngine) ============
+  section('Mundo 3D — NullEngine');
+  const { WorldMaterials } = await import('../src/world/materials.js');
+  const { buildApartment } = await import('../src/world/apartment.js');
+  const { buildStreet, DOOR_CLOSED_COLLIDER, APT_DOOR_X, APT_DOOR_Z } = await import('../src/world/street.js');
+  const { Vehicle } = await import('../src/world/vehicle.js');
+  const { Player } = await import('../src/world/player.js');
+  const { Police } = await import('../src/world/police.js');
+  const { DayNight } = await import('../src/core/time.js');
+
+  const engine = new BABYLON.NullEngine();
+  const scene = new BABYLON.Scene(engine);
+  const camera = new BABYLON.UniversalCamera('cam', new BABYLON.Vector3(2.2, 1.64, -13.35), scene);
+  camera.inputs.clear();
+
+  let mats, apt, street, vehicle, player, dn;
+  try {
+    mats = new WorldMaterials(scene);
+    for (const k of ['wall', 'floor', 'ceiling', 'woodDark', 'woodLight', 'fabricSofa', 'fabricBed', 'pillow', 'blanket', 'rug', 'metal', 'chrome', 'black', 'plastic', 'counterTop', 'tile', 'asphalt', 'sidewalk', 'curb', 'roadPaint', 'shopWall', 'windowMat', 'screenMat', 'tvMat', 'poster', 'carPaint', 'carGlass', 'tire', 'headlight', 'taillight', 'signalOff', 'signalOn', 'neonVanta', 'neon24h', 'neonOficina', 'neonNos', 'neonLanch', 'neonCine', 'terracotta', 'leaf', 'skyline', 'puddle', 'hydrant', 'lampWarm', 'lampWarm2', 'policePaint', 'policeStripe', 'sirenRed', 'sirenBlue', 'dropBeacon', 'doorPlate', 'neonCyanMat', 'neonPurpleMat']) {
+      ok(!!mats[k], 'material ausente: ' + k);
+    }
+    ok(mats.facades && mats.facades.length === 3, '3 materiais de fachada');
+    ok(new Set(scene.materials.map(m => m.name)).size === scene.materials.length, 'nomes de materiais únicos');
+    ok(mats.neonVanta.backFaceCulling === false && mats.neonNos.backFaceCulling === false, 'letreiros neon visíveis dos dois lados');
+  } catch (e) { ok(false, 'materiais: ' + errMsg(e)); }
+
+  try {
+    apt = buildApartment(scene, mats, { shadows: true, shadowSize: 512 });
+    ok(apt.colliders.length >= 12, 'colisores do apartamento (' + apt.colliders.length + ')');
+    ok(apt.interactables.length === 8 && !!apt.interactables.find(i => i.id === 'sofa'), 'interativos do apartamento incluem sofá (' + apt.interactables.length + ')');
+    ok(apt.interactables.every(i => i.region === 'apartment'), 'interativos do apto marcados com region apartment');
+    ok(apt.interactables.every(i => i.pos.z < -11.5), 'interativos do apto em coordenadas do mundo (z < -11.5)');
+    const compIt = apt.interactables.find(i => i.id === 'computer');
+    ok(compIt && Math.abs(compIt.pos.z - (-17.95)) < 0.01, 'computador em z≈-17.95 (mundo)');
+    const doorIt = apt.interactables.find(i => i.id === 'door');
+    ok(doorIt && Math.abs(doorIt.pos.z - (-12.2)) < 0.05, 'porta interna em z≈-12.2 (mundo)');
+    ok(apt.origin && apt.origin.z === -15.25, 'apt.origin.z = -15.25');
+    ok(!!apt.lights.ceiling && !!apt.lights.desk && !!apt.lights.monitor, 'luzes do apartamento');
+    apt.setLamp(false); apt.setLamp(true);
+    apt.setDeskLamp(false); apt.setDeskLamp(true);
+    apt.setMonitor(false); apt.setMonitor(true);
+    apt.setTv(true); apt.setTv(false);
+    ok(true, 'setLamp/setTv/setMonitor/setDeskLamp executam sem erro');
+    apt.setEnabled(false); ok(!apt.root.isEnabled() && !apt.lights.ceiling.isEnabled(), 'apto desabilita raiz e luzes');
+    apt.setEnabled(true);
+  } catch (e) { ok(false, 'apartamento: ' + errMsg(e)); }
+
+  try {
+    street = buildStreet(scene, mats, {});
+    ok(street.colliders.length >= 20, 'colisores da rua/estrutura (' + street.colliders.length + ')');
+    const homeDoor = street.interactables.find(i => i.id === 'homeDoor');
+    ok(street.interactables.length === 6 && !!homeDoor && street.interactables.filter(i => i.id.startsWith('poi_')).length === 5, 'rua tem porta de casa + 5 POIs (' + street.interactables.length + ')');
+    ok(homeDoor.region === 'street', 'homeDoor marcado com region street');
+    ok(homeDoor.pos.z > -11.6, 'homeDoor na face externa (z≈-11.28)');
+    ok(street.lights.length >= 10, 'luzes da rua (' + street.lights.length + ')');
+    ok(street.root.isEnabled(), 'rua habilitada por padrão');
+    // porta: fechada bloqueia, aberta libera
+    ok(street.isDoorOpen() === false, 'porta começa fechada');
+    const dc = street.getDoorCollider();
+    ok(dc && dc.minX === DOOR_CLOSED_COLLIDER.minX && dc.maxZ === DOOR_CLOSED_COLLIDER.maxZ, 'colisor da porta fechada');
+    ok(street.isDoorTrapping(3.0, -11.6) === true && street.isDoorTrapping(0, -11.6) === false, 'isDoorTrapping detecta quem está no vão');
+    street.setDoorOpen(true, true);
+    ok(street.isDoorOpen() === true && street.getDoorCollider() === null, 'porta aberta remove colisor');
+    ok(Math.abs(street.getDoorAngle() - 1.75) < 1e-9 && Math.abs(street.doorPivot.rotation.y - 1.75) < 1e-9, 'folha da porta abre para dentro (1,75 rad)');
+    ok(homeDoor.label === 'Fechar a porta', 'rótulo da porta sincroniza (aberta)');
+    // tentar fechar em cima do jogador é recusado
+    ok(street.toggleDoor(3.0, -11.6) === null && street.isDoorOpen() === true, 'toggleDoor recusa fechar prendendo o jogador');
+    // fechar longe do vão funciona e anima
+    ok(street.toggleDoor(0, -11.6) === false && street.isDoorOpen() === false, 'toggleDoor fecha longe do jogador');
+    ok(street.getDoorCollider() !== null, 'colisor volta ao fechar');
+    street.setDropPoint(24, 8.5, true);
+    ok(street.getDropPoint().on === true && street.getDropPoint().x === 24 && street.dropRoot.isEnabled(), 'marcador de entrega liga no ponto');
+    street.setDropPoint(null);
+    ok(street.getDropPoint().on === false && !street.dropRoot.isEnabled(), 'marcador de entrega desliga');
+    street.setDropPoint(10, 8, true);
+    street.setRain(900);
+    ok(street.getRain() === true, 'chuva liga');
+    for (let i = 0; i < 30; i++) street.update(0.05, 1000 + i * 50, { x: 12, z: 3 });
+    const dropP = street.getDropPoint();
+    ok(dropP.on && dropP.x === 10, 'street.update anima sem quebrar e mantém ponto');
+    street.setRain(0);
+    ok(street.getRain() === false, 'chuva desliga');
+    street.setDropPoint(null);
+    street.setEnabled(false);
+    ok(!street.root.isEnabled(), 'rua desabilita raiz');
+    ok(street.dropRoot && !street.getDropPoint().on, 'marcador desligado junto');
+    street.setEnabled(true);
+  } catch (e) { ok(false, 'rua: ' + errMsg(e)); }
+
+  // ============ INPUT ============
+  section('Input — pulo');
+  try {
+    const { Input } = await import('../src/core/input.js');
+    const fakeCanvas = { addEventListener() {}, removeEventListener() {}, requestPointerLock() {} };
+    const inp = new Input(fakeCanvas);
+    inp.setBindings({ jump: 'Space', interact: 'KeyE' });
+    inp.enabled = true;
+    ok(typeof inp.touch.jump === 'boolean', 'touch.jump inicial existe');
+    inp.pressedSet.add('Space');
+    ok(inp.consumeJump() === true, 'consumeJump consome tecla Space');
+    ok(inp.consumeJump() === false, 'segundo consumeJump não repete');
+    inp.touch.jump = true;
+    ok(inp.consumeJump() === true && inp.touch.jump === false, 'consumeJump consome botão de toque');
+    inp.touch.jump = true;
+    inp.endFrame();
+    ok(inp.touch.jump === false, 'endFrame limpa pulo de toque');
+    inp.enabled = false;
+    inp.pressedSet.add('Space');
+    ok(inp.consumeJump() === false, 'pulo ignorado com input desabilitado');
+    inp.touch.jump = true; inp.touch.moveX = 1; inp.touch.run = true;
+    ok(inp.moveVector().x === 1 && inp.running() === true, 'toque move e corre mesmo com teclado desabilitado');
+    ok(inp.consumeJump() === true, 'toque ainda pula com input desabilitado (consumido depois)');
+    inp.enable(false);
+    ok(inp.touch.moveX === 1 && inp.touch.run === true, 'enable(false) não zera toque (touch controla)');
+  } catch (e) { ok(false, 'input: ' + errMsg(e)); }
+
+  // ============ ESTADO ============
+  section('GameState e persistência');
+  const { GameState, defaultState } = await import('../src/core/state.js');
+  const { STOCK, DELIVERY_TEMPLATES, RIVAL_SITES, VPN_CATALOG } = await import('../src/data/network.js');
+  const store = {};
+  global.localStorage = {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; }
+  };
+  const gs = new GameState();
+  ok(gs.data.version === 3, 'estado novo na versão 3');
+  ok(gs.data.player.money === 1240, 'dinheiro inicial 1240');
+  ok(Math.abs(gs.data.player.z - (-13.35)) < 1e-9 && gs.data.player.world === 'apartment', 'jogador começa no apto em coordenadas do mundo');
+  ok(gs.data.heat === 0 && gs.wantedLevel() === 0, 'calor inicial 0');
+  ok(gs.data.vehicle.z === -5.1 && Math.abs(gs.data.vehicle.yaw - Math.PI / 2) < 1e-6, 'carro na vaga ao norte');
+  ok(gs.flag('computerOpened') === false && /computador/i.test(gs.currentObjective()), 'objetivo inicial: computador');
+  gs.setFlag('computerOpened');
+  ok(/Mensagens/.test(gs.currentObjective()), 'objetivo 2: abrir mensagens');
+  gs.openThread('iris');
+  ok(gs.flag('readIris'), 'ler Íris marca readIris');
+  ok(/Responda/.test(gs.currentObjective()), 'objetivo 3: responder Íris');
+  const rep = gs.reply('iris', 0);
+  ok(rep && gs.flag('repliedIris') && gs.flag('acceptedContract'), 'resposta Íris aplica flags');
+  ok(/aluguel/i.test(gs.currentObjective()), 'objetivo 4: aluguel');
+  const before = gs.data.player.money;
+  ok(gs.payRent().ok === true && gs.data.player.money === before - 320 && gs.flag('paidRent'), 'pagar aluguel (-320)');
+  ok(gs.payRent().ok === false, 'não paga aluguel duas vezes');
+  ok(/NÓS/.test(gs.currentObjective()), 'objetivo 5: rede NÓS');
+  gs.setFlag('checkedFeed');
+  ok(/Saia/.test(gs.currentObjective()), 'objetivo 6: sair');
+  gs.setFlag('wentOutside');
+  ok(/sedan/i.test(gs.currentObjective()), 'objetivo 7: sedan');
+  gs.setFlag('droveCar');
+  ok(/Encomendas/.test(gs.currentObjective()), 'objetivo final');
+  gs.addNote('  lembrar do contrato 12  ');
+  ok(gs.data.notes.length === 1 && gs.data.notes[0].text === 'lembrar do contrato 12', 'nota adicionada');
+  const item = { id: 'x1', name: 'Item teste', price: 100 };
+  ok(gs.buyItem(item).ok === true && gs.data.player.money === before - 320 - 100, 'compra no mercado');
+  ok(gs.buyItem(item).ok === false, 'não compra duas vezes');
+  ok(gs.toggleFollow('post_rua9') === true && gs.toggleReact('post_rua9') === true, 'follow/react');
+  ok(gs.addMyPost('   ') === null, 'post vazio é recusado');
+  const mp = gs.addMyPost('  oi da rua 9  ');
+  ok(mp && mp.author === 'lok3s' && mp.mine === true && mp.body === 'oi da rua 9', 'addMyPost como @lok3s');
+  const savedAtomic = gs.data.notes[0].text;
+  const savedOk = await gs.save();
+  ok(savedOk === true, 'save() fallback localStorage');
+  const loaded = await GameState.load();
+  ok(loaded && loaded.data.notes[0].text === savedAtomic && loaded.flag('droveCar'), 'load() recupera estado');
+  const has = await GameState.hasSave();
+  ok(!!has && !!has.data, 'hasSave() encontra registro');
+  ok(savedOk && typeof store['blackline.save.slot1'] === 'string', 'cópia local do save presente (chave interna blackline mantida)');
+  await GameState.deleteSave();
+  ok((await GameState.hasSave()) === null, 'deleteSave() remove');
+  const gs2 = new GameState();
+  ok(gs2.data.threads !== gs.data.threads && gs2.data.threads[0].messages.length === 3, 'defaultState limpo por instância');
+  ok(defaultState().player.money === 1240, 'defaultState()');
+  ok(Array.isArray(defaultState().deliveries.offers) && defaultState().vpn.owned.length === 0, 'defaultState inclui sistemas M2');
+
+  // migração M1 (v1) → M2 (v2)
+  try {
+    const old = defaultState();
+    old.version = 1;
+    old.player = { world: 'apartment', x: 2.2, z: 1.9, yaw: 3.02, pitch: -0.02, money: 700 };
+    delete old.heat; delete old.stock; delete old.vpn; delete old.deliveries; delete old.sites; delete old.flags.packedOnce;
+    const mig = new GameState(old);
+    ok(mig.data.version === 3 && Math.abs(mig.data.player.z - (-13.35)) < 1e-9, 'migração v1→v3 desloca z do apto (-15.25)');
+    ok(mig.data.heat === 0 && mig.data.stock.pacotes === 0 && Array.isArray(mig.data.vpn.owned) && Array.isArray(mig.data.deliveries.offers), 'migração preenche campos M2');
+    ok(mig.data.player.money === 700, 'migração preserva saldo');
+    const oldStreet = defaultState();
+    oldStreet.version = 1;
+    oldStreet.player = { world: 'street', x: 0, z: -9, yaw: 0, pitch: 0, money: 100 };
+    const mig2 = new GameState(oldStreet);
+    ok(Math.abs(mig2.data.player.z - (-9)) < 1e-9, 'migração não desloca jogador que já estava na rua');
+  } catch (e) { ok(false, 'migração: ' + errMsg(e)); }
+
+  // ============ ENCOMENDAS ============
+  section('Encomendas — insumos, selagem, ofertas e entregas');
+  try {
+    const e = new GameState();
+    ok(e.data.stock.insumos === 0 && e.data.stock.pacotes === 0, 'estoque inicial vazio');
+    ok(e.finishPack(90).ok === false, 'não sela sem insumos');
+    ok(e.acceptDelivery('offer_x').ok === false, 'não aceita oferta inexistente');
+    ok(e.refreshOffers().length === 3 && e.data.deliveries.offers.length === 3, 'refreshOffers gera 3 ofertas');
+    const ids0 = e.data.deliveries.offers.map(o => o.id).join(',');
+    e.refreshOffers();
+    ok(e.data.deliveries.offers.map(o => o.id).join(',') !== ids0, 'novas ofertas têm ids novos');
+    e.ensureOffers();
+    ok(e.data.deliveries.offers.length === 3, 'ensureOffers não duplica');
+    const offer = e.data.deliveries.offers[0];
+    ok(e.acceptDelivery(offer.id).ok === false && /pacotes/.test(e.acceptDelivery(offer.id).reason || ''), 'aceitar sem pacotes falha');
+    const m0 = e.data.player.money;
+    const b1 = e.buyInsumos();
+    ok(b1.ok && e.data.player.money === m0 - STOCK.loteCost && e.data.stock.insumos === STOCK.loteUnits, 'buyInsumos compra lote (-140, +12 insumos)');
+    const r1 = e.finishPack(80);
+    ok(r1.ok && r1.added === STOCK.packsPerLote && r1.first === true, 'finishPack(80) gera 6 pacotes e marca primeiro lote');
+    ok(e.data.stock.insumos === 0 && e.data.stock.pacotes === 6 && Math.round(e.avgQuality()) === 80, 'estoque após 1 lote: 0 insumos, 6 pacotes, qualidade 80%');
+    ok(e.flag('packedOnce') === true, 'flag packedOnce marcada');
+    ok(e.finishPack(50).ok === false, 'não sela de novo sem insumos');
+    ok(e.buyInsumos().ok && e.finishPack(50).ok, 'segundo lote com qualidade 50');
+    ok(e.data.stock.pacotes === 12 && Math.round(e.avgQuality()) === 65, 'qualidade média ponderada 65%');
+    const off1 = e.data.deliveries.offers[0];
+    const resA = e.acceptDelivery(off1.id);
+    ok(resA.ok && e.data.deliveries.active && e.data.deliveries.active.client === off1.client, 'aceita entrega ativa');
+    ok(Math.abs(e.data.deliveries.active.expiresAt - (e.data.time.minutes + off1.minutes)) < 1e-9, 'expiração = minuto atual + minutos da oferta');
+    ok(e.acceptDelivery(e.data.deliveries.offers[0].id).ok === false, 'não aceita segunda entrega com uma ativa');
+    const payBase = off1.pay, need = off1.need, heat0 = e.data.heat;
+    const moneyBefore = e.data.player.money, pac0 = e.data.stock.pacotes;
+    const del = e.deliverActive();
+    const bonus = Math.round(payBase * 65 / 500);
+    ok(del.ok && del.pay === payBase + bonus && del.bonus === bonus, 'deliverActive paga base + bônus de qualidade (' + del.pay + ')');
+    ok(e.data.player.money === moneyBefore + payBase + bonus, 'saldo recebe pagamento da entrega');
+    ok(e.data.stock.pacotes === pac0 - need && e.data.stats.deliveries === 1 && e.flag('deliveredOnce'), 'entrega consome pacotes e conta estatística');
+    ok(e.data.heat === heat0 + off1.heat, 'entrega aquece calor (+' + off1.heat + ')');
+    ok(e.data.deliveries.active === null && e.data.deliveries.history[0].status === 'entregue', 'histórico registra entrega');
+    ok(e.data.deliveries.offers.length === 3, 'ofertas repostas após aceitar');
+    ok(e.deliverActive().ok === false, 'não entrega sem entrega ativa');
+    // expiração
+    const off2 = e.data.deliveries.offers[0];
+    ok(e.acceptDelivery(off2.id).ok === true, 'aceita segunda entrega');
+    const expAt = e.data.deliveries.active.expiresAt;
+    ok(e.expireDelivery(expAt) === null, 'não expira no instante limite');
+    const heatBeforeExp = e.data.heat;
+    const exp = e.expireDelivery(expAt + 1);
+    ok(exp && exp.expired && exp.client === off2.client && e.data.deliveries.active === null, 'expireDelivery limpa entrega atrasada');
+    ok(e.data.heat === heatBeforeExp + 6 && e.data.deliveries.history[0].status === 'expirada', 'expiração adiciona +6 de calor e histórico');
+    ok(e.expireDelivery(expAt + 2) === null, 'expireDelivery sem ativa retorna null');
+    // sem dinheiro
+    e.data.player.money = 10;
+    ok(e.buyInsumos().ok === false && e.data.stock.insumos === 0, 'sem saldo não compra insumo');
+    ok(e.addMoney(-99999, 'teste') === false, 'addMoney recusa saldo negativo');
+  } catch (e) { ok(false, 'encomendas: ' + errMsg(e)); }
+
+  // ============ VPN / SITES ============
+  section('VPN e sites rivais (fictícios)');
+  try {
+    const v = new GameState();
+    ok(v.vpnCapacity() === 0 && v.vpnMitigation() === 0 && v.vpnPush() === 1, 'sem VPN: capacidade 0, mitigação 0, pressão 1');
+    ok(VPN_CATALOG.length === 3, 'catálogo VPN com 3 nós');
+    v.data.vpn.owned.push('vpn_edge', 'vpn_cyan');
+    ok(v.vpnCapacity() === 3, 'capacidade soma nós (1+2=3)');
+    ok(Math.abs(v.vpnMitigation() - 0.24) < 1e-9, 'mitigação = 0.08 por capacidade (24%)');
+    ok(Math.abs(v.vpnPush() - 1.15) < 1e-9, 'push = 1 + 0.05 por capacidade');
+    for (let i = 0; i < 8; i++) v.data.vpn.owned.push('vpn_purple');
+    ok(Math.abs(v.vpnMitigation() - 0.56) < 1e-9, 'mitigação limitada a 56%');
+    ok(RIVAL_SITES.length === 3 && RIVAL_SITES.map(s => s.id).join(',') === 'vazio,corvina,meridiano', '3 sites rivais');
+    const v2 = new GameState();
+    const m0 = v2.data.player.money, h0 = v2.data.heat;
+    const w = v2.attackSuccess('vazio');
+    ok(w.ok && w.reward === 260 && w.heat === 16, 'attackSuccess(vazio) recompensa 260 e calor 16');
+    ok(v2.data.player.money === m0 + 260 && v2.data.heat === h0 + 16, 'ataque credita saldo e calor');
+    ok(v2.flag('attackedOnce') && v2.data.stats.attacks === 1 && v2.siteState('vazio').wins === 1, 'ataque marca flags/estatísticas/vitórias');
+    ok(v2.isSiteOffline('vazio') === true, 'site fica fora do ar');
+    ok(v2.isSiteOffline('vazio', v2.data.time.minutes + 89) === true && v2.isSiteOffline('vazio', v2.data.time.minutes + 90) === false, 'site volta em 90 min de jogo');
+    ok(v2.attackSuccess('vazio').ok === false && /fora do ar/.test(v2.attackSuccess('vazio').reason || ''), 'não ataca site já fora do ar');
+    const hb = v2.data.heat, ab = v2.data.stats.attackFails;
+    const fl = v2.attackFail('corvina');
+    ok(fl.ok === false && fl.heat === Math.round(26 * 0.6) && v2.data.heat === hb + fl.heat && v2.data.stats.attackFails === ab + 1, 'attackFail aumenta calor em 60%');
+    ok(v2.attackSuccess('desconhecido').ok === false, 'site desconhecido falha');
+    ok(v2.siteState('corvina').wins === 0 && !v2.isSiteOffline('corvina'), 'falha não derruba o site');
+  } catch (e) { ok(false, 'vpn/sites: ' + errMsg(e)); }
+
+  // ============ CALOR / POLÍCIA ============
+  section('Calor, procurado e resgate');
+  try {
+    const h = new GameState();
+    ok(h.wantedLevel(0) === 0 && h.wantedLevel(11) === 0 && h.wantedLevel(12) === 1, 'faixas de procurado: 12 → nível 1');
+    ok(h.wantedLevel(28) === 2 && h.wantedLevel(48) === 3 && h.wantedLevel(70) === 4 && h.wantedLevel(90) === 5 && h.wantedLevel(100) === 5, 'faixas 28/48/70/90 → níveis 2..5');
+    h.addHeat(20);
+    ok(h.data.heat === 20 && h.wantedLevel() === 1, 'addHeat soma calor');
+    const t0 = Date.now();
+    h.coolHeat(10, t0 + 1000);
+    ok(h.data.heat === 20, 'calor não esfria antes de 4 s');
+    h.coolHeat(10, t0 + 5000);
+    ok(Math.abs(h.data.heat - 11.5) < 1e-9, 'esfria 0.85/s após 4 s (20 → 11,5)');
+    ok(h.wantedLevel() === 0, 'esfriar reduz nível de procurado');
+    const h3 = new GameState();
+    h3.data.heat = 52; // nível 3
+    const t3 = Date.now();
+    h3.coolHeat(5, t3 + 5000);
+    ok(Math.abs(h3.data.heat - 49.5) < 1e-9, 'nível >=3 esfria mais devagar (0.5/s: 52 → 49,5)');
+    h.addHeat(500);
+    ok(h.data.heat === 100, 'calor limitado a 100');
+    h.addHeat(-500);
+    ok(h.data.heat === 0, 'calor não fica negativo');
+    // resgate
+    const c = new GameState();
+    c.data.player.money = 1000;
+    c.data.stock.pacotes = 8;
+    c.addHeat(30); // nível 2 → multa 80+140=220
+    c.refreshOffers();
+    c.data.deliveries.active = { id: 'x', client: 'Teste', need: 2, pay: 100, heat: 5, expiresAt: 9999 };
+    const cc = c.caughtByPolice(Date.now());
+    ok(cc.caught === true && cc.level === 2 && cc.fine === 220 && cc.pacotes === 8, 'caughtByPolice calcula multa e pacotes perdidos');
+    ok(c.data.player.money === 780, 'multa debitada (1000 → 780)');
+    ok(c.data.stock.pacotes === 0 && c.data.deliveries.active === null, 'pacotes e entrega ativa confiscados');
+    ok(c.data.heat === 8 && c.data.stats.caught === 1, 'calor cai para 8 e conta captura');
+    const cc2 = c.caughtByPolice(Date.now());
+    ok(cc2.caught === false, 'sem procurado não há nova captura');
+  } catch (e) { ok(false, 'calor: ' + errMsg(e)); }
+
+  // ============ SISTEMA DE ARQUIVOS ============
+  section('Sistema de arquivos fictício (lok3s)');
+  const fs = await import('../src/data/fs.js');
+  ok(fs.listDir('/home/lok3s').includes('notas'), 'ls ~ contém notas');
+  ok(fs.readFile('/home/lok3s/notas/contatos.txt').includes('Íris Valen'), 'cat contatos');
+  ok(fs.resolvePath('/home/lok3s/notas', '../projetos') === '/home/lok3s/projetos', 'resolve ..');
+  ok(fs.getNode('/home/lok3s/nao_existe') === null, 'caminho inexistente');
+  ok(fs.getNode('/home/blackline') === null, 'caminho antigo /home/blackline não existe mais');
+  const comp = fs.completePath('/home/lok3s', 'lei');
+  ok(comp && comp.path === '/home/lok3s/leia-me.txt' && !comp.dir, 'autocomplete leia-me');
+  const comp2 = fs.completePath('/home/lok3s', 'no');
+  ok(comp2 && comp2.path === '/home/lok3s/notas' && comp2.dir, 'autocomplete notas/');
+  ok(fs.fileTree().includes('contatos.txt'), 'tree');
+
+  // ============ TERMINAL (sem DOM) ============
+  section('Terminal do VANTA');
+  const { Terminal } = await import('../src/ui/terminal.js');
+  const gs3 = new GameState();
+  const opened = [];
+  let closed = false, saved = 0, themed = null;
+  const term = new Terminal({
+    state: gs3,
+    actions: {
+      open: (id, opts) => opened.push({ id, opts }),
+      close: () => { closed = true; },
+      save: () => { saved++; return Promise.resolve(true); },
+      theme: (n) => { themed = n; }
+    }
+  });
+  const lines = [];
+  term._line = (html, cls) => lines.push({ html: String(html), cls });
+  const lastText = () => lines.slice(-1)[0] ? lines.slice(-1)[0].html.replace(/<[^>]+>/g, '') : '';
+  const allText = () => lines.map(l => l.html.replace(/<[^>]+>/g, '')).join('\n');
+  ok(term.exec('help').ok && /status/.test(allText()) && /save/.test(allText()) && /encomendas/.test(allText()), 'help lista comandos novos');
+  ok(term.exec('ls').ok && term.exec('ls notas').ok, 'ls e ls notas');
+  ok(term.exec('cd notas').ok && term.cwd === '/home/lok3s/notas', 'cd notas usa /home/lok3s');
+  ok(term.exec('cat contatos.txt').ok && /Íris/.test(allText()), 'cat contatos.txt');
+  ok(term.exec('cat ../leia-me.txt').ok && /VANTA OS/.test(allText()), 'cat com caminho relativo');
+  ok(!term.exec('cat nao_existe.txt').ok, 'cat inexistente falha');
+  ok(term.exec('cd /home/lok3s').ok, 'cd absoluto /home/lok3s');
+  ok(term.exec('whoami').ok && /lok3s/.test(lastText()) && !/blackline/.test(lastText()), 'whoami mostra lok3s');
+  ok(term.exec('open encomendas').ok && opened.some(o => o.id === 'orders'), 'open encomendas');
+  ok(term.exec('open pedidos').ok && opened.filter(o => o.id === 'orders').length === 2, 'alias pedidos → orders');
+  ok(term.exec('open arquivos').ok && opened.some(o => o.id === 'files'), 'open arquivos');
+  ok(term.exec('open mensagens').ok && opened.some(o => o.id === 'messages'), 'open mensagens');
+  ok(!term.exec('open app_inexistente').ok, 'open desconhecido falha');
+  const beforeNet = opened.length;
+  ok(term.exec('net mercado').ok && opened.some(o => o.id === 'browser' && o.opts && o.opts.tab === 'market'), 'net mercado');
+  ok(term.exec('net').ok && opened[opened.length - 1].id === 'browser' && opened[opened.length - 1].opts.tab === 'feed', 'net abre feed');
+  ok(term.exec('net vazio').ok && opened[opened.length - 1].opts.tab === 'vazio', 'net vazio');
+  ok(term.exec('net corvina').ok && opened[opened.length - 1].opts.tab === 'corvina', 'net corvina');
+  ok(term.exec('net meridiano').ok && opened[opened.length - 1].opts.tab === 'meridiano', 'net meridiano');
+  ok(!term.exec('net site_invalido').ok && opened.length === beforeNet + 5, 'net inválido falha sem abrir');
+  ok(term.exec('status').ok && /CALOR/.test(allText()) && /VPN/.test(allText()) && /entrega ativa/.test(allText()), 'status mostra calor, VPN e entrega');
+  gs3.addHeat(30); gs3.buyInsumos(); gs3.finishPack(70);
+  gs3.refreshOffers(); gs3.acceptDelivery(gs3.data.deliveries.offers[0].id);
+  ok(term.exec('status').ok && /entrega ativa/.test(allText()) && /CALOR 30%/.test(allText()), 'status reflete calor e entrega ativa');
+  ok(term.exec('wallet').ok && /1\.100/.test(allText()), 'wallet mostra saldo após compras');
+  ok(term.exec('note lembrete de teste').ok && gs3.data.notes.length === 1, 'note salva no diário');
+  ok(term.exec('wallet pagar').ok && gs3.flag('paidRent'), 'wallet pagar quita aluguel');
+  ok(!term.exec('wallet pagar').ok, 'wallet pagar duas vezes falha');
+  ok(term.exec('theme roxo').ok && term.theme === 'roxo' && themed === 'roxo', 'theme roxo');
+  ok(term.exec('theme').ok && term.theme === 'ambar', 'theme alterna');
+  ok(!term.exec('theme inexistente').ok, 'theme inválido falha');
+  ok(term.exec('save').ok && saved === 1, 'save chama ação');
+  ok(term.exec('echo ola mundo').ok && /ola mundo/.test(lastText()), 'echo');
+  ok(!term.exec('comando_xyz').ok, 'comando desconhecido falha');
+  ok(term.exec('history').ok && /wallet/.test(allText()), 'history');
+  ok(term.exec('vanta').ok && /VANTA OS/.test(allText()) && /lok3s/.test(allText()), 'vanta mostra sessão lok3s');
+  ok(term.exec('sudo').ok, 'sudo responde piada');
+  ok(term.exec('exit').ok && closed, 'exit fecha');
+  ok(term.exec('pwd').ok && term.cwd === '/home/lok3s', 'pwd mantém pasta atual');
+
+  // ============ DIA / NOITE ============
+  section('Ciclo dia/noite');
+  try {
+    dn = new DayNight(scene, 21 * 60 + 30);
+    dn.apply(true);
+    ok(dn.night > 0.99 && dn.onLights === true, '21:30 é noite com luzes');
+    ok(Math.abs(scene.fogDensity - 0.016) < 1e-6, 'neblina forte à noite (0.016)');
+    dn.minutes = 12 * 60; dn.apply(true);
+    ok(dn.night === 0 && dn.onLights === false, 'meio-dia é dia sem luzes');
+    ok(Math.abs(scene.fogDensity - 0.006) < 1e-6, 'neblina leve de dia (0.006)');
+    ok(dn.phase === 'TARDE', 'fase à tarde: ' + dn.phase);
+    dn.minutes = 21 * 60 + 30;
+    dn.sleepUntilMorning();
+    ok(Math.abs(dn.minutes - (1440 + 420)) < 1e-6 && dn.phase === 'MANHÃ', 'dormir acorda 07:00 do dia seguinte (' + dn.minutes + ')');
+    dn.update(10, 1);
+    ok(Math.abs(dn.minutes - (1440 + 430)) < 1e-6, 'relógio avança 1 min por segundo');
+    ok(dn.clock() === '07:10', 'clock formata: ' + dn.clock());
+  } catch (e) { ok(false, 'time: ' + errMsg(e)); }
+
+  // ============ VEÍCULO ============
+  section('Sedan preto');
+  try {
+    let engineRunning = false, horn = 0;
+    const audioStub = {
+      engineStart() { engineRunning = true; }, engineStop() { engineRunning = false; }, engineUpdate() {},
+      door() {}, horn() { horn++; }, uiClick() {}, footstep() {}
+    };
+    let drove = 0, dist = 0, lightsEvents = 0;
+    vehicle = new Vehicle(scene, mats, {
+      audio: audioStub,
+      onDrive: (sp) => { drove = Math.max(drove, Math.abs(sp)); },
+      onDistance: (m) => { dist += m; },
+      onLights: () => { lightsEvents++; }
+    });
+    ok(vehicle.root && vehicle.root.getChildMeshes().length > 20, 'malhas do carro (' + vehicle.root.getChildMeshes().length + ')');
+    ok(!!vehicle.spot && vehicle.lights === true, 'faróis acesos por padrão');
+    ok(vehicle.getColliders().length === 2, 'dois círculos de colisão');
+    ok(vehicle.root.position.x === 5.2 && vehicle.root.position.z === -5.1, 'posição inicial');
+
+    const mkInput = (y, x, extra) => Object.assign({
+      moveVector: () => ({ x: x || 0, y: y || 0, m: Math.min(1, Math.hypot(x || 0, y || 0)) }),
+      running: () => false,
+      consumeJump: () => false,
+      wasCode: () => false,
+      wasPressed: () => false
+    }, extra || {});
+
+    vehicle.enter();
+    ok(vehicle.entered && engineRunning, 'entrar liga o motor');
+    for (let i = 0; i < 180; i++) vehicle.update(1 / 60, mkInput(1, 0), []);
+    ok(vehicle.speed > 12 && vehicle.speed <= 22, 'acelera até perto da máxima (' + vehicle.speed.toFixed(1) + ' m/s)');
+    ok(drove > 12 && dist > 10, 'acelera e percorre distância');
+    ok(vehicle.x > 12, 'avança no eixo +X com yaw π/2 (x=' + vehicle.x.toFixed(1) + ')');
+    ok(Math.abs(vehicle.z + 5.1) < 0.2, 'mantém faixa (z=' + vehicle.z.toFixed(2) + ')');
+
+    vehicle.reset(0, 0, Math.PI / 2, true);
+    for (let i = 0; i < 60; i++) vehicle.update(1 / 60, mkInput(1, 0), []);
+    const yaw0 = vehicle.yaw;
+    for (let i = 0; i < 30; i++) vehicle.update(1 / 60, mkInput(0.5, 1), []);
+    ok(Math.abs(vehicle.yaw - yaw0) > 0.1, 'esterço muda o yaw');
+    ok(vehicle.wheels[0].pivot.rotation.y !== 0, 'rodas dianteiras esterçam');
+
+    vehicle.reset(0, 0, Math.PI / 2, true);
+    for (let i = 0; i < 150; i++) vehicle.update(1 / 60, mkInput(1, 0), []);
+    const sp0 = vehicle.speed;
+    ok(sp0 > 10, 'volta a ganhar velocidade (' + sp0.toFixed(1) + ')');
+    for (let i = 0; i < 30; i++) vehicle.update(1 / 60, mkInput(-1, 0), []);
+    ok(vehicle.speed < sp0 - 3 && vehicle.speed > 0, 'freia (de ' + sp0.toFixed(1) + ' para ' + vehicle.speed.toFixed(1) + ')');
+
+    // colisão com limite da pista (sedan começa em z=-5.1; aqui z=5.6 rumo ao sul)
+    vehicle.reset(0, 5.6, Math.PI, true);
+    for (let i = 0; i < 120; i++) vehicle.update(1 / 60, mkInput(1, 0), []);
+    ok(vehicle.z <= 5.95 + 1e-6, 'não atravessa a calçada sul (z=' + vehicle.z.toFixed(2) + ')');
+    ok(vehicle.speed < 6, 'bate e perde velocidade (' + vehicle.speed.toFixed(1) + ')');
+
+    // setas, faróis, buzina
+    let q = true;
+    const inpQ = mkInput(0, 0, {
+      wasCode: (c) => { if (c === 'KeyQ' && q) { q = false; return true; } return false; },
+      wasPressed: (a) => a === 'lights' || a === 'horn'
+    });
+    vehicle.update(1 / 60, inpQ, []);
+    ok(vehicle.signal === 'left', 'Q liga seta esquerda');
+    ok(vehicle.lights === false, 'F alterna faróis');
+    ok(!vehicle.spot.isEnabled(), 'spotlight desliga com faróis');
+    ok(horn === 1, 'H buzina');
+    ok(lightsEvents >= 1, 'callback de faróis');
+
+    vehicle.exit();
+    ok(!vehicle.entered && !engineRunning && vehicle.speed === 0, 'sair desliga motor e zera velocidade');
+  } catch (e) { ok(false, 'veículo: ' + errMsg(e)); }
+
+  // ============ JOGADOR ============
+  section('Jogador em primeira pessoa — mundo contínuo, pulo e porta');
+  try {
+    const mkPlayerInput = () => ({
+      jump: false,
+      moveVector: () => ({ x: 0, y: 1, m: 1 }), running: () => false,
+      consumeMouse: () => ({ x: 0, y: 0 }), consumeTouchLook: () => ({ x: 0, y: 0 }),
+      consumeJump() { const j = this.jump; this.jump = false; return j; }
+    });
+    const pInput = mkPlayerInput();
+    const steps = [], jumpEvents = [], landEvents = [];
+    const pAudio = { footstep: () => steps.push(1), jump: () => jumpEvents.push(1), land: () => landEvents.push(1) };
+    player = new Player(scene, camera, pInput, vehicle, {
+      getSettings: () => ({ graphics: { sensitivity: 1, invertY: false } }),
+      onStep: () => steps.push('cb'),
+      audio: pAudio,
+      regionOf, groundY
+    });
+    ok(player.world === 'apartment' && Math.abs(player.z - (-13.35)) < 1e-9, 'player nasce no apto em coordenadas do mundo');
+    ok(!player._blocked(APT_SPAWN.x, APT_SPAWN.z, apt.colliders), 'spawn padrão livre de colisores');
+    ok(!player._blocked(APT_SPAWN.x, APT_SPAWN.z, apt.colliders.concat(street.colliders, vehicle.getColliders(), street.getDoorCollider())), 'spawn livre com todos os colisores (porta fechada)');
+
+    // andar para frente no apto até o computador virar alvo
+    const aptCtx = { colliders: apt.colliders, interactables: apt.interactables };
+    let sawComputer = false;
+    for (let i = 0; i < 180; i++) {
+      const t = player.update(1 / 60, aptCtx);
+      if (t && t.id === 'computer') { sawComputer = true; break; }
+    }
+    ok(player.z < -14.2, 'andando para frente sai do spawn do apto (z=' + player.z.toFixed(2) + ')');
+    ok(sawComputer, 'computador vira alvo de interação ao se aproximar');
+    ok(player.world === 'apartment', 'permanece na região apartment dentro do apto');
+    ok(!player._blocked(player.x, player.z, apt.colliders), 'jogador nunca termina dentro de colisor');
+    ok(player.currentTarget && player.currentTarget.region === 'apartment', 'alvo atual é do apto');
+
+    // parede leste do apto: não atravessa (z=-16.2 fica livre de móveis)
+    player.teleport(0.4, -16.2, Math.PI / 2, 0);
+    for (let i = 0; i < 300; i++) player.update(1 / 60, aptCtx);
+    ok(player.x <= 4.2 - player.radius + 1e-6, 'não atravessa a parede leste do apto (x=' + player.x.toFixed(2) + ')');
+    ok(player.x > 3.5 && !player._blocked(player.x, player.z, apt.colliders), 'colisão desliza e encosta na parede sem travar dentro');
+
+    // passos em caminhada livre disparam som + callback
+    const stepsBefore = steps.length;
+    player.setWorld('street', 20, 0, 0, 0, WORLD_BOUNDS);
+    for (let i = 0; i < 120; i++) player.update(1 / 60, { colliders: [], interactables: [] });
+    ok(steps.length > stepsBefore, 'passos disparam som/contador em caminhada livre (' + (steps.length - stepsBefore) + ')');
+
+    // alvo atrás/fora de alcance não é selecionado
+    player.teleport(0.4, -13.35, 0, 0);
+    const none = player.update(1 / 60, { colliders: apt.colliders, interactables: [{ id: 'computer', label: 'x', pos: new BABYLON.Vector3(2.85, 1.15, -17.95), radius: 2.0, region: 'apartment' }] });
+    ok(none === null, 'alvo atrás do jogador não é selecionado');
+    // interativo de outra região é ignorado mesmo perto
+    const otherRegion = player.update(1 / 60, { colliders: [], interactables: [{ id: 'fake', label: 'x', pos: new BABYLON.Vector3(player.x, 1, player.z + 0.5), radius: 3, region: 'street' }] });
+    ok(otherRegion === null && player.currentTarget === null, 'interativo de outra região é filtrado');
+
+    // porta: fechada bloqueia passagem para a rua
+    street.setDoorOpen(false, true);
+    const closedCols = apt.colliders.concat(street.colliders, street.getDoorCollider());
+    player.setWorld('street', 3.0, -10.4, Math.PI, 0, WORLD_BOUNDS);
+    for (let i = 0; i < 160; i++) player.update(1 / 60, { colliders: closedCols, interactables: street.interactables });
+    ok(player.z >= -11.42 + player.radius - 1e-6, 'porta fechada bloqueia a entrada do apto (z=' + player.z.toFixed(2) + ')');
+    ok(player.world === 'street', 'continua na rua com a porta fechada');
+    ok(!player._blocked(player.x, player.z, closedCols), 'não fica dentro do colisor da porta');
+
+    // porta: alvo homeDoor olhando para ela
+    player.teleport(3.0, -10.2, Math.PI, 0);
+    const home = player.update(1 / 60, { colliders: street.colliders, interactables: street.interactables });
+    ok(home && home.id === 'homeDoor', 'porta de casa vira alvo olhando para ela');
+
+    // porta aberta: atravessa do apto para a rua e volta sem troca de cena
+    street.setDoorOpen(true, true);
+    const openCols = apt.colliders.concat(street.colliders);
+    player.setWorld('apartment', 3.0, -12.5, 0, 0, WORLD_BOUNDS);
+    ok(player.world === 'apartment' && player.region() === 'apartment', 'posicionado dentro do apto');
+    let frames = 0;
+    for (; frames < 400; frames++) {
+      player.update(1 / 60, { colliders: openCols, interactables: apt.interactables.concat(street.interactables) });
+      if (player.z > -10.6) break;
+    }
+    ok(frames < 400 && player.z > -10.6, 'atravessa a porta aberta até a rua (z=' + player.z.toFixed(2) + ')');
+    ok(player.region() === 'street' && player.world === 'street', 'região muda para street ao cruzar a porta');
+    ok(!player._blocked(player.x, player.z, openCols), 'posição na rua livre de colisores');
+    // volta para dentro
+    player.yaw = Math.PI; player.vx = 0; player.vz = 0;
+    let backFrames = 0;
+    for (; backFrames < 400; backFrames++) {
+      player.update(1 / 60, { colliders: openCols, interactables: apt.interactables.concat(street.interactables) });
+      if (player.z < -11.9) break;
+    }
+    ok(backFrames < 400 && player.z < -11.9, 'volta pela porta para dentro do apto (z=' + player.z.toFixed(2) + ')');
+    ok(player.region() === 'apartment' && player.world === 'apartment', 'região volta para apartment');
+    // alvo do apto volta a aparecer (porta interna)
+    const doorTarget = player.update(1 / 60, { colliders: openCols, interactables: apt.interactables.concat(street.interactables) });
+    ok(doorTarget && doorTarget.id === 'door' && doorTarget.region === 'apartment', 'alvo interno (porta do apto) aparece de volta');
+
+    // rua: colisão com o carro + entrar/sair
+    player.setWorld('street', 5.2, -2.0, Math.PI, -0.02, WORLD_BOUNDS);
+    vehicle.reset(5.2, -5.1, Math.PI / 2, true);
+    const carCols = vehicle.getColliders();
+    ok(player._blocked(5.2, -5.1, carCols), 'carro bloqueia o jogador');
+    player.enterCar();
+    ok(player.mode === 'drive' && player.region() === 'street', 'entra no carro');
+    player.update(1 / 60, { colliders: [], interactables: [] });
+    ok(camera.position.y > 1.0 && camera.position.y < 1.4, 'câmera interna do carro (y=' + camera.position.y.toFixed(2) + ')');
+    ok(player.exitCar(carCols) === true && player.mode === 'walk', 'sai do carro');
+    ok(!player._blocked(player.x, player.z, vehicle.getColliders()), 'posição de saída fora do carro');
+    ok(Math.hypot(player.x - vehicle.x, player.z - vehicle.z) > 1.5, 'sai ao lado do carro');
+
+    // pulo + gravidade + pouso
+    const jumpInput = mkPlayerInput();
+    jumpInput.moveVector = () => ({ x: 0, y: 0, m: 0 });
+    const jPlayer = new Player(scene, camera, jumpInput, vehicle, {
+      getSettings: () => ({ graphics: { sensitivity: 1, invertY: false } }),
+      audio: { footstep() {}, jump: () => jumpEvents.push('j'), land: () => landEvents.push('l') },
+      regionOf, groundY
+    });
+    jPlayer.setWorld('street', 20, 0, 0, 0, WORLD_BOUNDS);
+    const jCtx = { colliders: [], interactables: [] };
+    jPlayer.update(1 / 60, jCtx);
+    ok(jPlayer.groundAt() === 0 && Math.abs(camera.position.y - 1.64) < 1e-9, 'no chão da pista câmera em 1,64 m');
+    jumpInput.jump = true;
+    jPlayer.update(1 / 60, jCtx);
+    ok(jPlayer.airborne === true && jPlayer.jumpY > 0, 'pulo inicia subida');
+    ok(camera.position.y > 1.64, 'câmera acompanha o pulo');
+    let maxJumpY = jPlayer.jumpY;
+    jumpInput.jump = true; // tenta pular de novo no ar: deve ser ignorado
+    for (let i = 0; i < 180; i++) {
+      jPlayer.update(1 / 60, jCtx);
+      if (jPlayer.jumpY > maxJumpY) maxJumpY = jPlayer.jumpY;
+      if (!jPlayer.airborne && i > 2) break;
+    }
+    ok(jumpEvents.filter(x => x === 'j').length === 1, 'não dá pulo duplo no ar');
+    ok(maxJumpY > 0.7 && maxJumpY < 1.05, 'altura máxima do pulo plausível (' + maxJumpY.toFixed(2) + ' m)');
+    ok(jPlayer.airborne === false && jPlayer.jumpY === 0, 'pousa no chão (jumpY=0)');
+    ok(landEvents.filter(x => x === 'l').length === 1, 'som de pouso dispara uma vez');
+    ok(Math.abs(camera.position.y - 1.64) < 1e-9, 'câmera volta à altura do chão');
+    // pular na calçada (chão 0.04) e conferir groundAt
+    jPlayer.setWorld('street', 20, 8.2, 0, 0, WORLD_BOUNDS);
+    jPlayer.update(1 / 60, jCtx);
+    ok(Math.abs(camera.position.y - (0.04 + 1.64)) < 1e-9, 'câmera na calçada soma piso 0.04');
+    ok(jPlayer.groundAt(3, -13) === 0.04 && jPlayer.groundAt(20, 0) === 0, 'groundAt delega ao mapa contínuo');
+
+    // limites do mundo
+    player.setWorld('street', 103.5, 0, Math.PI / 2, 0, WORLD_BOUNDS);
+    for (let i = 0; i < 240; i++) player.update(1 / 60, { colliders: [], interactables: [] });
+    ok(player.x <= WORLD_BOUNDS.maxX + 1e-6, 'não passa do limite leste (x=' + player.x.toFixed(2) + ')');
+    player.teleport(0, -18.8, Math.PI, 0);
+    for (let i = 0; i < 240; i++) player.update(1 / 60, { colliders: [], interactables: [] });
+    ok(player.z >= WORLD_BOUNDS.minZ - 1e-6, 'não passa do limite norte do apto (z=' + player.z.toFixed(2) + ')');
+  } catch (e) { ok(false, 'jogador: ' + errMsg(e)); }
+
+  // ============ POLÍCIA ============
+  section('Viatura policial — patrulha, perseguição e captura');
+  try {
+    const pCalls = makeAudioSpy();
+    let catches = 0, chaseStarts = [];
+    const police = new Police(scene, mats, {
+      audio: pCalls,
+      onCatch: () => { catches++; },
+      onChaseStart: (lvl) => chaseStarts.push(lvl)
+    });
+    ok(police.root && police.root.getChildMeshes().length >= 15, 'malhas da viatura (' + police.root.getChildMeshes().length + ')');
+    ok(police.x === -92 && Math.abs(police.z + 3.1) < 1e-9 && !police.chasing, 'viatura nasce no início do loop');
+    for (let i = 0; i < 40; i++) police.update(0.05, { px: 0, pz: -13, wanted: 0, inCar: false });
+    ok(police.x > -90 && Math.abs(police.z + 3.1) < 0.5, 'patrulha avança pela avenida (x=' + police.x.toFixed(1) + ', z=' + police.z.toFixed(2) + ')');
+    ok(police.chasing === false && pCalls.count('sirenStart') === 0, 'sem procurado não persegue');
+    // persegue quando wanted>0 e perto
+    const pxNear = police.x + 5, pzNear = police.z;
+    police.update(0.05, { px: pxNear, pz: pzNear, wanted: 2, inCar: false });
+    ok(police.chasing === true && police.sirenOn === true, 'inicia perseguição com procurado');
+    ok(pCalls.count('sirenStart') === 1 && pCalls.count('policeRadio') === 1, 'sirene e rádio tocam ao iniciar');
+    ok(chaseStarts.length === 1 && chaseStarts[0] === 2, 'onChaseStart recebe nível 2');
+    // captura: coloca o jogador na frente da viatura e deixa aproximar
+    let caughtFlag = false, iters = 0;
+    for (; iters < 200; iters++) {
+      if (police.update(0.05, { px: police.x + 0.5, pz: police.z, wanted: 2, inCar: false })) { caughtFlag = true; break; }
+    }
+    ok(caughtFlag === true && iters === 0, 'captura dispara no quadro em que alcança o jogador');
+    ok(catches === 1, 'onCatch chamado uma vez');
+    ok(police.chasing === false && police.sirenOn === false && pCalls.count('sirenStop') === 1, 'encerra perseguição e para sirene');
+    ok(police.x === -92 && Math.abs(police.z + 3.1) < 1e-9, 'viatura volta ao início do loop após captura');
+    ok(police.cooldown > 4, 'cooldown de captura ativado (' + police.cooldown.toFixed(1) + 's)');
+    // durante cooldown não persegue mesmo perto
+    police.update(0.05, { px: police.x + 1, pz: police.z, wanted: 2, inCar: false });
+    ok(police.chasing === false, 'cooldown impede nova perseguição imediata');
+    // espera o cooldown acabar (patrulhando) e persegue de novo
+    for (let i = 0; i < 120; i++) police.update(0.05, { px: 60, pz: 0, wanted: 2, inCar: false });
+    ok(police.cooldown <= 0, 'cooldown termina após ~5 s');
+    // chega perto de novo
+    police.update(0.05, { px: police.x + 5, pz: police.z, wanted: 2, inCar: false });
+    ok(police.chasing === true && chaseStarts.length === 2, 'volta a perseguir após cooldown');
+    // desiste quando o jogador fica longe
+    police.update(0.05, { px: 99, pz: 10, wanted: 2, inCar: false });
+    ok(police.chasing === false && police.sirenOn === false, 'desiste quando o jogador fica longe');
+    // persegue e para quando wanted zera
+    police.update(0.05, { px: police.x + 5, pz: police.z, wanted: 1, inCar: false });
+    const chasingNow = police.chasing;
+    police.update(0.05, { px: police.x + 5, pz: police.z, wanted: 0, inCar: false });
+    ok(chasingNow === true && police.chasing === false, 'calor zerado encerra perseguição');
+    // desabilitada não atualiza
+    police.resetPatrol();
+    police.setEnabled(false);
+    ok(police.update(0.05, { px: police.x + 1, pz: police.z, wanted: 5, inCar: true }) === false && !police.root.isEnabled(), 'desabilitada não persegue nem captura');
+    police.setEnabled(true);
+    ok(police.root.isEnabled(), 'reabilita viatura');
+    // giroflex muda cor durante perseguição (longe o suficiente para não capturar no mesmo quadro)
+    police.setEnabled(true);
+    police.update(0.05, { px: police.x + 5, pz: police.z, wanted: 3, inCar: true });
+    const redE = mats.sirenRed.emissiveColor.r;
+    ok(police.chasing && redE >= 0.35, 'giroflex aceso na perseguição (r=' + redE.toFixed(2) + ')');
+    // captura dentro do carro: raio 3.4
+    let carCatch = false;
+    for (let k = 0; k < 200 && !carCatch; k++) {
+      carCatch = police.update(0.05, { px: police.x + 3.0, pz: police.z, wanted: 3, inCar: true });
+    }
+    ok(carCatch === true, 'captura no carro usa raio maior');
+  } catch (e) { ok(false, 'polícia: ' + errMsg(e)); }
+
+  // ============ ÁUDIO (métodos novos) ============
+  section('Áudio — métodos M2 existem e não quebram sem contexto');
+  try {
+    const { AudioEngine } = await import('../src/core/audio.js');
+    const eng = new AudioEngine();
+    const newMethods = ['jump', 'land', 'packOk', 'packBad', 'packDone', 'delivery', 'cash', 'orderNew', 'orderFail',
+      'attackPulse', 'attackHit', 'attackMiss', 'attackWin', 'attackFail', 'alertHeat', 'heatDown',
+      'browserTab', 'pageLoad', 'windowOpen', 'windowMax', 'windowResize', 'policeRadio', 'caught',
+      'dropMarker', 'doorCreak', 'sirenStart', 'sirenStop'];
+    for (const name of newMethods) {
+      ok(typeof eng[name] === 'function', 'AudioEngine.' + name + '() definido');
+      try { eng[name](1); } catch (e) { ok(false, 'AudioEngine.' + name + ' sem ctx lançou: ' + e.message); }
+    }
+    ok(!!eng, 'instância de AudioEngine criada sem Web Audio');
+  } catch (e) { ok(false, 'áudio: ' + errMsg(e)); }
+
+  // ======================================================================
+  // ============ UI: APPS, JANELAS, HUD E TOQUE (com DOM shim) ============
+  // ======================================================================
+  section('DOM de interface — base');
+  // base fixa no documento (HUD, toque, computador)
+  const hudRoot = mkId('div', 'hud', document.body);
+  const clockEl = mkId('div', 'clock', hudRoot); clockEl.appendChild(document.createTextNode('21:30')); clockEl.appendChild(document.createElement('small'));
+  mkId('div', 'dayLabel', hudRoot);
+  const rightHud = mkId('div', null, hudRoot);
+  mkId('div', 'heatChip', rightHud);
+  mkId('div', 'money', rightHud);
+  mkId('div', 'modeChip', rightHud);
+  mkId('div', 'hungerChip', rightHud);
+  mkId('div', 'fedChip', rightHud);
+  mkId('div', 'blockChip', rightHud);
+  const hudLeft = mkId('div', null, hudRoot);
+  mkId('div', 'objective', hudLeft);
+  const promptEl = mkId('div', 'prompt', hudRoot);
+  mkId('b', 'promptKey', promptEl);
+  mkId('span', 'promptText', promptEl);
+  mkId('div', 'crosshair', hudRoot);
+  mkId('div', 'hudHint', hudRoot);
+
+  const touchRoot = mkId('div', 'touch', document.body);
+  const stickZone = mkId('div', 'stickZone', touchRoot);
+  const stickEl = mkId('div', 'stick', stickZone);
+  const stickKnob = mkId('div', 'stickKnob', stickEl);
+  Object.defineProperty(stickEl, 'offsetWidth', { value: 150 });
+  stickZone.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 600, right: 400, bottom: 600 });
+  mkId('button', 'btnRun', touchRoot);
+  mkId('button', 'btnJump', touchRoot);
+  mkId('button', 'btnInteract', touchRoot);
+  mkId('button', 'btnPause', touchRoot);
+
+  const compRoot = mkId('div', 'computer', document.body);
+  mkId('div', 'vantaIcons', compRoot);
+  mkId('div', 'vantaWindows', compRoot);
+  mkId('div', 'vantaDock', compRoot);
+  mkId('div', 'vantaStatus', compRoot);
+  mkId('div', 'vantaUser', compRoot);
+  mkId('div', 'vantaClock', compRoot);
+  mkId('button', 'vantaExit', compRoot);
+
+  // relógio falso + timers falsos para os mini-games
+  let fakeNow = Date.now();
+  Date.now = () => fakeNow;
+  const pending = new Map();
+  let timerSeq = 1;
+  global.setInterval = (fn) => { const id = timerSeq++; pending.set(id, fn); return id; };
+  global.clearInterval = (id) => { pending.delete(id); };
+  function tick30() {
+    fakeNow += 30;
+    for (const [id, fn] of Array.from(pending)) { if (pending.has(id)) fn(); }
+  }
+
+  // ============ HUD ============
+  section('HUD — calor/procurado, região e prompt');
+  try {
+    const { Hud } = await import('../src/ui/hud.js');
+    const hud = new Hud({ keyLabels: () => 'E' });
+    const hs = new GameState();
+    hud.applySettings({ hud: { crosshair: true, clock: true, prompts: true, hints: true } });
+    ok(clockEl.textContent.includes('21:30'), 'relógio inicial presente');
+    hs.data.time.minutes = 22 * 60 + 5 + 1440; hs.data.time.day = 2;
+    hud.update(hs, { target: { id: 'car', label: 'Entrar no sedan' }, mode: 'walk', world: 'street', keyLabel: 'E' });
+    ok(clockEl.textContent.startsWith('22:05'), 'HUD atualiza relógio (' + clockEl.textContent + ')');
+    ok(/DIA 2/.test(document.querySelector('#dayLabel').textContent), 'HUD mostra dia 2');
+    ok(document.querySelector('#money').textContent === 'R$ 1.240', 'HUD mostra dinheiro formatado');
+    ok(document.querySelector('#modeChip').textContent === 'A PÉ · RUA 9', 'modo na rua: A PÉ · RUA 9');
+    ok(document.querySelector('#promptKey').textContent === 'E' && document.querySelector('#promptText').textContent === 'Entrar no sedan', 'prompt com tecla e texto');
+    ok(!promptEl.classList.contains('hidden') && document.querySelector('#crosshair').classList.contains('hot'), 'prompt visível e mira destacada');
+    hud.update(hs, { target: { id: 'car', label: 'Entrar no sedan' }, mode: 'walk', world: 'apartment', keyLabel: 'E' });
+    ok(document.querySelector('#modeChip').textContent === 'A PÉ · APTO 04', 'modo no apto: A PÉ · APTO 04');
+    hud.update(hs, { target: null, mode: 'drive', world: 'street', keyLabel: 'E' });
+    ok(document.querySelector('#modeChip').textContent === 'NO SEDAN', 'modo dirigindo: NO SEDAN');
+    ok(promptEl.classList.contains('hidden'), 'sem alvo esconde prompt');
+    hud.update(hs, { target: { id: 'monitor', label: 'Monitor' }, mode: 'walk', world: 'apartment', keyLabel: 'E', computer: true });
+    ok(document.querySelector('#modeChip').textContent === 'VANTA', 'no computador: VANTA');
+    // calor e procurado
+    const heatChip = document.querySelector('#heatChip');
+    hud.update(hs, { mode: 'walk', world: 'street' });
+    ok(heatChip.textContent === 'CALOR 0%' && heatChip.title === 'sem procurado', 'calor 0 sem estrelas');
+    hs.addHeat(30); // nível 2
+    hud.update(hs, { mode: 'walk', world: 'street' });
+    ok(heatChip.textContent === 'CALOR 30% ★★☆☆☆', 'calor 30% nível 2: ' + heatChip.textContent);
+    ok(heatChip.classList.contains('warn') && !heatChip.classList.contains('hot'), 'nível 2 usa aviso (warn)');
+    ok(heatChip.title === 'PROCURADO · nível 2', 'título do chip: PROCurado nível 2');
+    hs.addHeat(25); // 55 → nível 3
+    hud.update(hs, { mode: 'walk', world: 'street' });
+    ok(heatChip.textContent === 'CALOR 55% ★★★☆☆', 'calor 55% nível 3: ' + heatChip.textContent);
+    ok(heatChip.classList.contains('hot') && !heatChip.classList.contains('warn'), 'nível 3 usa destaque quente (hot)');
+    hs.data.heat = 95; // nível 5
+    hud.update(hs, { mode: 'walk', world: 'street' });
+    ok(heatChip.textContent === 'CALOR 95% ★★★★★' && heatChip.title === 'CAÇADO · nível 5', 'nível 5: CAÇADO');
+    hs.data.heat = 0;
+    hud.update(hs, { mode: 'walk', world: 'street' });
+    ok(heatChip.textContent === 'CALOR 0%' && !heatChip.classList.contains('hot') && !heatChip.classList.contains('warn'), 'calor zerado limpa classes');
+    // objetivo atualiza
+    const objBefore = document.querySelector('#objective').textContent;
+    hs.setFlag('computerOpened');
+    hud.update(hs, { mode: 'walk', world: 'apartment' });
+    ok(document.querySelector('#objective').textContent !== objBefore && /Mensagens/.test(document.querySelector('#objective').textContent), 'HUD atualiza objetivo');
+    // settings: esconde prompts
+    hud.applySettings({ hud: { crosshair: false, clock: false, prompts: false, hints: false } });
+    hud.update(hs, { target: { id: 'door', label: 'Abrir' }, mode: 'walk', world: 'street' });
+    ok(promptEl.classList.contains('hidden'), 'prompts desligados escondem prompt');
+    ok(document.querySelector('#crosshair').style.display === 'none' && clockEl.style.display === 'none', 'crosshair/relógio desligados ocultos');
+    hud.applySettings({ hud: { crosshair: true, clock: true, prompts: true, hints: true } });
+    hud.update(hs, { target: { id: 'door', label: 'Abrir' }, mode: 'walk', world: 'street' });
+    ok(!promptEl.classList.contains('hidden'), 'prompts religados mostram prompt');
+    hud.show(false);
+    ok(document.querySelector('#hud').classList.contains('hidden'), 'HUD pode ser ocultado');
+    hud.show(true);
+  } catch (e) { ok(false, 'hud: ' + errMsg(e)); }
+
+  // ============ TOQUE ============
+  section('Controles de toque — joystick flutuante, pulo e botões');
+  try {
+    const { TouchControls } = await import('../src/ui/touch.js');
+    const canvasStub = { addEventListener() {}, setPointerCapture() {} };
+    const tInput = { touch: { moveX: 0, moveY: 0, run: false, jump: false, lookDX: 0, lookDY: 0 } };
+    let interacted = 0, paused = 0;
+    const tc = new TouchControls({ input: tInput, canvas: canvasStub, onInteract: () => interacted++, onPause: () => paused++ });
+    tc.setMode('walk');
+    tc.setActive(true);
+    tc.setVisible(true);
+    ok(!touchRoot.classList.contains('hidden'), 'toque visível quando ativo');
+    ok(stickEl.classList.contains('on') === false, 'joystick começa escondido');
+    // pointerdown na zona esquerda: joystick flutuante nasce no dedo
+    stickZone.dispatchEvent({ type: 'pointerdown', pointerId: 7, clientX: 160, clientY: 420, preventDefault() {} });
+    ok(stickEl.classList.contains('on'), 'joystick aparece ao tocar na zona esquerda');
+    ok(stickEl.style.left === '85px' && stickEl.style.top === '345px', 'joystick nasce centrado no dedo (' + stickEl.style.left + ',' + stickEl.style.top + ')');
+    // arrastar além do máximo: limita e normaliza
+    stickZone.dispatchEvent({ type: 'pointermove', pointerId: 7, clientX: 300, clientY: 420 });
+    ok(tInput.touch.moveX > 0.9 && tInput.touch.moveX <= 1, 'arrastar direita move X (' + tInput.touch.moveX.toFixed(2) + ')');
+    stickZone.dispatchEvent({ type: 'pointermove', pointerId: 7, clientX: 160, clientY: 330 });
+    ok(tInput.touch.moveY > 0.7 && tInput.touch.moveY <= 1, 'arrastar cima move Y positivo (' + tInput.touch.moveY.toFixed(2) + ')');
+    ok(/translate\(/.test(stickKnob.style.transform), 'knob acompanha o dedo');
+    stickZone.dispatchEvent({ type: 'pointerup', pointerId: 7 });
+    ok(!stickEl.classList.contains('on') && tInput.touch.moveX === 0 && tInput.touch.moveY === 0, 'soltar esconde joystick e zera movimento');
+    ok(stickKnob.style.transform === '', 'knob volta ao centro');
+    // botões
+    const btnJump = document.querySelector('#btnJump');
+    const btnRun = document.querySelector('#btnRun');
+    const btnInteract = document.querySelector('#btnInteract');
+    const btnPause = document.querySelector('#btnPause');
+    btnJump.dispatchEvent({ type: 'pointerdown', preventDefault() {} });
+    ok(tInput.touch.jump === true && btnJump.classList.contains('tap'), 'PULAR arma pulo e pisca');
+    btnRun.dispatchEvent({ type: 'pointerdown', preventDefault() {} });
+    ok(tInput.touch.run === true && btnRun.classList.contains('on'), 'CORRER liga corrida');
+    btnRun.dispatchEvent({ type: 'pointerdown', preventDefault() {} });
+    ok(tInput.touch.run === false && !btnRun.classList.contains('on'), 'CORRER alterna desligado');
+    btnInteract.dispatchEvent({ type: 'pointerdown', preventDefault() {} });
+    ok(interacted === 1, 'botão E chama onInteract');
+    btnPause.dispatchEvent({ type: 'pointerdown', preventDefault() {} });
+    ok(paused === 1, 'botão pausa chama onPause');
+    // modo carro
+    tc.setMode('drive');
+    ok(btnInteract.textContent === 'SAIR' && btnRun.textContent === 'FREIO' && btnJump.style.display === 'none', 'modo drive: SAIR/FREIO e sem PULAR');
+    tInput.touch.jump = false;
+    btnJump.dispatchEvent({ type: 'pointerdown', preventDefault() {} });
+    ok(tInput.touch.jump === false, 'PULAR não arma no carro');
+    tc.setMode('walk');
+    ok(btnInteract.textContent === 'E' && btnRun.textContent === 'CORRER' && btnJump.style.display === '', 'modo a pé restaura E/CORRER/PULAR');
+    // resetStick / resetRun / setVisible(false)
+    tInput.touch.moveX = 0.5; tInput.touch.run = true; stickEl.classList.add('on');
+    tc.resetStick(); tc.resetRun();
+    ok(tInput.touch.moveX === 0 && tInput.touch.run === false && !stickEl.classList.contains('on'), 'resetStick/resetRun limpam estado');
+    tc.setVisible(false);
+    ok(touchRoot.classList.contains('hidden'), 'setVisible(false) esconde toque');
+    tc.setActive(false);
+    ok(tInput.touch.moveX === 0 && tInput.touch.run === false && tInput.touch.jump === false, 'setActive(false) zera toque');
+  } catch (e) { ok(false, 'toque: ' + errMsg(e)); }
+
+  // ============ APPS: ENCOMENDAS ============
+  section('App Encomendas — preparo, selagem e ofertas');
+  try {
+    const { APPS, HOME } = await import('../src/ui/apps.js');
+    ok(HOME === '/home/lok3s', 'HOME dos apps é /home/lok3s');
+    ok(APPS.orders && APPS.browser && APPS.files && APPS.messages && APPS.wallet && APPS.monitor && APPS.journal && APPS.settings, 'APPS exporta os 8 apps');
+    const s = new GameState();
+    const spy = makeAudioSpy();
+    const toasts = [];
+    const ctx = { state: s, audio: spy, actions: { toast: (text, opts) => toasts.push({ text, opts }) } };
+    const host = document.createElement('div');
+    const app = APPS.orders.create(host, ctx);
+    ok(/ENCOMENDAS/.test(host.textContent), 'app desenha título ENCOMENDAS');
+    ok(s.data.deliveries.offers.length === 3, 'app gera ofertas ao abrir sem ofertas');
+    ok(host.querySelectorAll('.order-card').length === 3, '3 cartões de oferta');
+    ok(host.textContent.includes('FALTAM PACOTES'), 'ofertas mostram FALTAM PACOTES sem estoque');
+    ok(!!findBtn(host, 'GERAR NOVAS OFERTAS'), 'botão GERAR NOVAS OFERTAS presente');
+    const idsBefore = s.data.deliveries.offers.map(o => o.id).join(',');
+    findBtn(host, 'GERAR NOVAS OFERTAS').click();
+    ok(s.data.deliveries.offers.map(o => o.id).join(',') !== idsBefore && spy.count('orderNew') === 1, 'gerar ofertas renova ids e toca som');
+    // comprar lote pelo app
+    const buyBtn = findBtn(host, /COMPRAR LOTE/);
+    ok(buyBtn && !buyBtn.disabled, 'botão COMPRAR LOTE habilitado com saldo');
+    buyBtn.click();
+    ok(s.data.player.money === 1100 && s.data.stock.insumos === 12 && spy.count('cash') === 1, 'compra lote pelo app (-140, +12 insumos)');
+    ok(toasts.some(t => /Lote de 12 insumos comprado/.test(t.text)), 'toast de compra emitido');
+    // preparar lote (mini-game)
+    const startBtn = findBtn(host, /PREPARAR LOTE/);
+    ok(startBtn && !startBtn.disabled, 'botão PREPARAR LOTE habilitado');
+    // com Math.random fixo em 0, a faixa verde fica em 10%..36%; 4 ticks levam o marcador a ~11,4%
+    const realRandom = Math.random; Math.random = () => 0;
+    try {
+      startBtn.click();
+      ok(app._isPacking() === true && pending.size === 1, 'mini-game de selagem inicia com timer');
+      ok(!!host.querySelector('.pack-box') && !!host.querySelector('.pack-bar'), 'barra de selagem renderizada');
+      for (let i = 0; i < 4; i++) tick30();
+      const marker = host.querySelector('[data-pack-marker]');
+      ok(marker && parseFloat(marker.style.left) > 10 && parseFloat(marker.style.left) < 36, 'marcador anda dentro da faixa verde (' + (marker ? marker.style.left : '?') + ')');
+      host.querySelector('.pack-seal').click();
+      ok(app._isPacking() === true && spy.count('packOk') === 1, 'primeiro selo certeiro (packOk)');
+      host.querySelector('.pack-seal').click();
+      ok(app._isPacking() === true && spy.count('packOk') === 2, 'segundo selo certeiro');
+      host.querySelector('.pack-seal').click();
+      ok(app._isPacking() === false && spy.count('packOk') === 3, 'terceiro selo encerra o mini-game');
+      ok(toasts.some(t => /Lote selado/.test(t.text)), 'toast de lote selado');
+    } finally { Math.random = realRandom; }
+    ok(app._isPacking() === false && pending.size === 0, 'após 3 selos mini-game encerra e limpa timer');
+    ok(spy.count('packOk') === 3 && spy.count('packDone') === 1, 'sons de selagem e conclusão');
+    ok(s.data.stock.insumos === 0 && s.data.stock.pacotes === 6 && Math.round(s.avgQuality()) === 100, 'lote selado 100%: 6 pacotes, 0 insumos');
+    ok(s.flag('packedOnce') === true, 'flag packedOnce após selar');
+    ok(/Último lote: \+6 pacotes · qualidade 100%/.test(host.textContent), 'app mostra resultado do último lote');
+    // aceitar oferta
+    const accBtn = findBtn(host, 'ACEITAR ENTREGA');
+    ok(accBtn && !accBtn.disabled, 'oferta aceitável com pacotes em estoque');
+    accBtn.click();
+    ok(s.data.deliveries.active && spy.count('orderNew') >= 2, 'aceitar oferta cria entrega ativa');
+    ok(host.textContent.includes('ENTREGA ATIVA') && host.textContent.includes('marcador verde'), 'card de entrega ativa com instrução do marcador');
+    ok(!!host.querySelector('.oc-goal') && /pressione E/.test(host.querySelector('.oc-goal').textContent), 'instrução menciona pressione E');
+    ok(host.querySelectorAll('.order-card').length === 3, '2 ofertas restantes + 1 entrega ativa');
+    ok(findBtn(host, /ENTREGA ATIVA EM ANDAMENTO/).disabled === true, 'ofertas bloqueadas enquanto há entrega ativa');
+    // entregar (via estado) e atualizar app
+    const del = s.deliverActive();
+    ok(del.ok && s.flag('deliveredOnce'), 'entrega concluída');
+    app.update();
+    ok(!host.textContent.includes('ENTREGA ATIVA') && /entregue/.test(host.textContent), 'app mostra histórico entregue e some card ativo');
+    ok(/R\$/.test(host.textContent) && host.textContent.includes(del.client), 'histórico mostra cliente e valor');
+    // iniciar e destruir: timer precisa ser limpo
+    findBtn(host, /COMPRAR LOTE/).click();
+    findBtn(host, /PREPARAR LOTE/).click();
+    ok(app._isPacking() === true && pending.size === 1, 'novo lote inicia timer');
+    app.destroy();
+    ok(app._isPacking() === false && pending.size === 0, 'destroy limpa timer do mini-game');
+    // selagem fora da faixa dá qualidade baixa
+    const s2 = new GameState(); const spy2 = makeAudioSpy(); const t2 = [];
+    const ctx2 = { state: s2, audio: spy2, actions: { toast: (text, opts) => t2.push({ text, opts }) } };
+    s2.data.stock.insumos = 12;
+    const host2 = document.createElement('div');
+    const app2 = APPS.orders.create(host2, ctx2);
+    findBtn(host2, /PREPARAR LOTE/).click();
+    app2._seal(); app2._seal(); app2._seal();
+    ok(s2.data.stock.pacotes === 6 && Math.round(s2.avgQuality()) < 100 && Math.round(s2.avgQuality()) >= 15, 'selar fora da faixa gera qualidade menor (' + Math.round(s2.avgQuality()) + '%)');
+    ok(spy2.count('packBad') === 3 && spy2.count('packDone') === 1, 'selos errados tocam packBad');
+    app2.destroy();
+    ok(pending.size === 0, 'timer limpo no segundo app');
+  } catch (e) { ok(false, 'app encomendas: ' + errMsg(e)); }
+
+  // ============ APPS: NAVEGADOR ============
+  section('App Navegador — feed @lok3s, mercado VPN, sites e sobrecarga');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    const spy = makeAudioSpy();
+    const toasts = [];
+    const ctx = { state: null, audio: spy, actions: { toast: (text, opts) => toasts.push({ text, opts }) } };
+
+    // ---- feed + composer ----
+    const f = new GameState(); ctx.state = f;
+    const host = document.createElement('div');
+    let bapp = APPS.browser.create(host, ctx, { options: { tab: 'naoexiste' } });
+    ok(!!host.querySelector('.feed-composer') && f.flag('checkedFeed'), 'aba inválida cai no feed e marca checkedFeed');
+    ok(host.textContent.includes('Rede NÓS') && host.querySelectorAll('.feed-post').length >= 4, 'feed lista publicações');
+    const inp = host.querySelector('.feed-composer input');
+    const pubBtn = findBtn(host, 'PUBLICAR');
+    inp.value = '  primeira postagem  ';
+    pubBtn.click();
+    ok(f.data.feed.myPosts.length === 1 && f.data.feed.myPosts[0].body === 'primeira postagem' && f.data.feed.myPosts[0].author === 'lok3s', 'composer publica como @lok3s');
+    ok(host.textContent.includes('SEU POST') && /@lok3s/.test(host.textContent) && host.textContent.includes('primeira postagem'), 'post aparece como seu no feed');
+    ok(spy.count('confirm') === 1 && toasts.some(t => /Publicado na rede NÓS como @lok3s/.test(t.text)), 'publicação toca confirm e mostra toast');
+    const inp2 = host.querySelector('.feed-composer input'); inp2.value = '   ';
+    findBtn(host, 'PUBLICAR').click();
+    ok(f.data.feed.myPosts.length === 1 && spy.count('error') === 1, 'post vazio recusado com error');
+    const followBtn = findBtn(host, '+ Seguir');
+    ok(!!followBtn, 'botão + Seguir presente');
+    followBtn.click();
+    ok(Object.values(f.data.feed.followed).some(v => v === true), 'seguir publica flag no estado');
+    ok(!!findBtn(host, 'Seguindo ✓'), 'botão vira Seguindo ✓');
+    bapp.destroy();
+
+    // ---- mercado: VPN e reservas ----
+    const m = new GameState(); ctx.state = m;
+    const mhost = document.createElement('div');
+    bapp = APPS.browser.create(mhost, ctx, { options: { tab: 'market' } });
+    ok(mhost.textContent.includes('NÓS VPN') && mhost.textContent.includes('SALDO DISPONÍVEL: R$ 1.240'), 'mercado mostra seção VPN e saldo');
+    ok(/capacidade 0 nó\(s\) · rastreio −0% · pressão \+0%/.test(mhost.textContent), 'cabeçalho VPN mostra capacidade inicial 0');
+    const buyVpn = mhost.querySelectorAll('button').filter(b => b.textContent === 'COMPRAR');
+    ok(buyVpn.length === 3, '3 nós VPN à venda');
+    buyVpn[0].click();
+    ok(m.data.player.money === 890 && m.vpnCapacity() === 1 && m.data.vpn.owned[0] === 'vpn_edge', 'comprar nó VPN debita 350 e adiciona capacidade');
+    ok(m.flag('vpnBought') === true && spy.count('cash') >= 1, 'compra VPN marca flag e toca cash');
+    ok(/capacidade 1 nó\(s\) · rastreio −8% · pressão \+5%/.test(mhost.textContent), 'cabeçalho VPN atualiza para 1 nó (-8%, +5%)');
+    ok(!!mhost.querySelector('.own-count') && mhost.querySelector('.own-count').textContent === '×1', 'contador de nós comprados ×1');
+    const reserveBtn = findBtn(mhost, 'RESERVAR');
+    ok(!!reserveBtn && !reserveBtn.disabled, 'item de reserva disponível');
+    reserveBtn.click();
+    ok(m.data.orders.length === 1 && m.data.orders[0].id === 'frag_codigo' && m.data.player.money === 710, 'reserva item do mercado (-180)');
+    ok(!!findBtn(mhost, 'RESERVADO ✓') && mhost.textContent.includes('MINHAS RESERVAS (1)'), 'item reservado aparece como RESERVADO ✓');
+    toasts.length = 0;
+    // sem saldo: botão desabilitado
+    m.data.player.money = 10;
+    bapp.update();
+    ok(mhost.querySelectorAll('button').filter(b => b.textContent === 'COMPRAR' || b.textContent === 'RESERVAR').every(b => b.disabled), 'sem saldo desabilita compras');
+    bapp.destroy();
+
+    // ---- site rival VAZIO: sobrecarga com vitória ----
+    const realRandom = Math.random;
+    const g = new GameState(); ctx.state = g;
+    const ghost = document.createElement('div');
+    toasts.length = 0;
+    Math.random = () => 0;
+    try {
+      bapp = APPS.browser.create(ghost, ctx, { options: { tab: 'vazio' } });
+      ok(!!ghost.querySelector('.site-page.site-vazio'), 'site VAZIO desenhado com tema próprio');
+      ok(ghost.textContent.includes('VAZIO') && ghost.textContent.includes('RECOMPENSA') && ghost.textContent.includes('R$ 260'), 'site mostra página falsa e painel de recompensa');
+      ok(ghost.textContent.includes('VPN EXIGIDA') && ghost.textContent.includes('VOCÊ TEM'), 'painel mostra VPN exigida e atual');
+      ok(!ghost.textContent.includes('VPN insuficiente'), 'VAZIO não exige VPN');
+      const startBtn = findBtn(ghost, 'INICIAR SOBRECARGA');
+      ok(!!startBtn, 'botão INICIAR SOBRECARGA presente');
+      startBtn.click();
+      ok(pending.size === 1 && spy.count('browserTab') >= 1, 'sobrecarga inicia timer');
+      const pulseBtn = ghost.querySelector('.hack-pulse');
+      ok(!!pulseBtn && !!ghost.querySelector('[data-hack-marker]') && !!ghost.querySelector('[data-hack-zone]'), 'mini-game desenha marcador, faixa e botão PULSO');
+      ok(!!ghost.querySelector('[data-hack-pressure]') && !!ghost.querySelector('[data-hack-trace]') && !!ghost.querySelector('[data-hack-pressure-text]'), 'medidores de pressão e rastreio presentes');
+      let guard = 0, hits = 0;
+      while (g.data.sites.vazio.wins < 1 && g.data.stats.attackFails < 1 && guard < 400) {
+        guard++;
+        const marker = ghost.querySelector('[data-hack-marker]');
+        const zone = ghost.querySelector('[data-hack-zone]');
+        const pulse = ghost.querySelector('.hack-pulse');
+        if (marker && zone && pulse) {
+          const pos = parseFloat(marker.style.left);
+          const zs = parseFloat(zone.style.left), zw = parseFloat(zone.style.width);
+          if (pos >= zs && pos <= zs + zw) {
+            pulse.click();
+            hits++;
+            ok(spy.count('attackHit') === hits, 'acerto ' + hits + ' toca attackHit');
+            ok(spy.count('attackPulse') >= hits, 'cada pulso toca attackPulse');
+            continue; // sem avançar o tempo: testa o próximo pulso já no novo alvo
+          }
+        }
+        tick30();
+      }
+      ok(g.data.sites.vazio.wins === 1 && g.data.stats.attackFails === 0, 'sobrecarga vence com 5 acertos (hits=' + hits + ', ticks=' + guard + ')');
+      ok(g.flag('attackedOnce') && g.data.stats.attacks === 1, 'vitória marca attackedOnce/attacks');
+      ok(g.data.player.money === 1240 + 260 && g.data.heat === 16, 'vitória credita R$ 260 e calor +16');
+      ok(spy.count('attackWin') === 1 && pending.size === 0, 'som attackWin e timer limpo');
+      ok(!!ghost.querySelector('.hack-result.ok') && ghost.querySelector('.hack-result.ok').textContent.includes('Sobrecarga concluída'), 'resultado de vitória exibido');
+      ok(!!ghost.querySelector('.hack-offline') && ghost.textContent.includes('SITE FORA DO AR') && ghost.textContent.includes('volta em 90 min de jogo'), 'painel mostra site fora do ar por 90 min');
+      ok(ghost.textContent.includes('vitórias: 1'), 'painel conta vitórias');
+      ok(toasts.some(t => /Sobrecarga concluída em VAZIO/.test(t.text)), 'toast de vitória emitido');
+      bapp.destroy();
+    } finally { Math.random = realRandom; }
+
+    // ---- site rival: falha por rastreio 100% ----
+    const fl = new GameState(); ctx.state = fl;
+    const fhost = document.createElement('div');
+    toasts.length = 0;
+    bapp = APPS.browser.create(fhost, ctx, { options: { tab: 'vazio' } });
+    findBtn(fhost, 'INICIAR SOBRECARGA').click();
+    ok(pending.size === 1, 'segunda sobrecarga inicia');
+    let guard2 = 0;
+    while (fl.data.stats.attackFails < 1 && fl.data.sites.vazio && fl.data.sites.vazio.wins < 1 && guard2 < 500) { guard2++; tick30(); }
+    ok(fl.data.stats.attackFails === 1 && (fl.data.sites.vazio.wins || 0) === 0, 'sem pulsar, rastreio estoura e sobrecarga falha');
+    ok(guard2 > 250 && guard2 < 420, 'falha ocorre antes dos 12 s de jogo (' + guard2 + ' ticks)');
+    ok(fl.data.heat === Math.round(16 * 0.6) && fl.data.player.money === 1240, 'falha adiciona calor (10) e não paga recompensa');
+    ok(spy.count('attackFail') >= 1 && pending.size === 0, 'som attackFail e timer limpo');
+    ok(!!fhost.querySelector('.hack-result.bad') && /rastreio em 100%/.test(fhost.querySelector('.hack-result.bad').textContent), 'resultado de falha explica rastreio');
+    ok(toasts.some(t => /Sobrecarga falhou em VAZIO/.test(t.text) && /rastreio em 100%/.test(t.text)), 'toast de falha emitido');
+    bapp.destroy();
+    ok(pending.size === 0, 'destroy mantém timers limpos');
+
+    // ---- CORVINA exige VPN ----
+    const c = new GameState(); ctx.state = c;
+    const chost = document.createElement('div');
+    bapp = APPS.browser.create(chost, ctx, { options: { tab: 'corvina' } });
+    ok(!!chost.querySelector('.site-page.site-corvina') && chost.textContent.includes('CORVINA'), 'site CORVINA desenhado');
+    ok(!findBtn(chost, 'INICIAR SOBRECARGA'), 'sem VPN suficiente não mostra INICIAR SOBRECARGA');
+    ok(!!chost.querySelector('.hack-warn') && /VPN insuficiente/.test(chost.querySelector('.hack-warn').textContent) && /exige 2 nó\(s\)/.test(chost.querySelector('.hack-warn').textContent), 'aviso de VPN insuficiente (exige 2)');
+    ok(chost.textContent.includes('MERIDIANO'), 'abas incluem os três sites rivais');
+    const gotoBtn = findBtn(chost, 'ABRIR NÓS · MERCADO');
+    ok(!!gotoBtn, 'botão para abrir o mercado VPN');
+    gotoBtn.click();
+    ok(!!chost.querySelector('.market-head') && chost.textContent.includes('NÓS VPN'), 'botão leva ao mercado NÓS');
+    bapp.destroy();
+    ok(pending.size === 0, 'timers limpos ao final do navegador');
+  } catch (e) { ok(false, 'app navegador: ' + errMsg(e)); }
+
+  // ============ COMPUTER (VANTA) ============
+  section('VANTA — janelas arrastáveis, maximizar, redimensionar e ESC');
+  try {
+    const { Computer } = await import('../src/ui/computer.js');
+    // elementos base já estão no documento; limpa conteúdo de janelas
+    const state = new GameState();
+    const spy = makeAudioSpy();
+    const events = { open: 0, close: [], toasts: [], settings: 0, saves: 0 };
+    const comp = new Computer({
+      state, audio: spy,
+      onOpen: () => events.open++,
+      onClose: (r) => events.close.push(r),
+      onSave: () => { events.saves++; return Promise.resolve(true); },
+      onOpenSettings: () => events.settings++,
+      onToast: (text, opts) => events.toasts.push({ text, opts })
+    });
+    const icons = document.querySelectorAll('#vantaIcons .vicon');
+    ok(icons.length === 12, 'desktop tem 12 ícones (' + icons.length + ')');
+    ok(icons.map(i => i.dataset.app).includes('orders'), 'ícone Encomendas presente');
+    ok(document.querySelectorAll('#vantaDock button').length === 12, 'dock tem 12 atalhos');
+    // ordenação e badges
+    ok(document.querySelector('#vantaIcons [data-badge="orders"]').style.display === 'none', 'badge de encomendas começa escondido');
+    comp.open();
+    ok(comp.isOpen && !compRoot.classList.contains('hidden') && events.open === 1, 'computador abre');
+    ok(comp.windows.has('terminal'), 'terminal abre por padrão');
+    ok(comp.windows.get('terminal').el.parentNode === document.querySelector('#vantaWindows'), 'janela do terminal anexada');
+    ok(spy.count('windowOpen') === 1, 'som windowOpen ao criar janela');
+    comp.setClock('22:10');
+    ok(document.querySelector('#vantaClock').textContent === '22:10', 'relógio do VANTA atualiza');
+    // terminal integrado: executar comando pelo input
+    const termWin = comp.windows.get('terminal');
+    const termInstance = termWin.instance;
+    ok(termInstance && termInstance.exec('status').ok, 'terminal dentro do VANTA executa status');
+    ok(termWin.body.textContent.includes('CALOR'), 'saída do terminal aparece na janela');
+    // janela Encomendas
+    const win = comp.openApp('orders');
+    ok(win && comp.windows.has('orders') && win.el.classList.contains('vwin'), 'janela Encomendas criada');
+    ok(win.body.textContent.includes('ENCOMENDAS'), 'Encomendas renderiza dentro da janela');
+    ok(document.querySelector('#vantaIcons [data-badge="orders"]').textContent === '•', 'badge de ofertas usa •');
+    ok(document.querySelector('#vantaIcons [data-badge="orders"]').style.display === 'inline-block', 'badge de ofertas visível');
+    // maximizar / restaurar
+    const maxBtn = win.el.querySelector('.vwin-head .wbtn');
+    const head = win.el.querySelector('.vwin-head');
+    ok(!!maxBtn && !!win.el.querySelector('.vwin-resize'), 'janela tem botão maximizar e alça de redimensionar');
+    ok(win.geom.w > 300 && win.geom.h > 200, 'geometria inicial da janela (' + win.geom.w + 'x' + win.geom.h + ')');
+    const orig = { left: win.geom.left, top: win.geom.top, w: win.geom.w, h: win.geom.h };
+    maxBtn.click();
+    ok(win.geom.max === true && win.el.classList.contains('max') && win.el.style.width === '100%' && win.el.style.height === '100%', 'botão maximiza a janela');
+    ok(win.el.style.left === '0px' && win.el.style.top === '0px', 'janela maximizada ocupa a tela');
+    ok(spy.count('windowMax') === 1, 'som windowMax ao maximizar');
+    // ESC restaura maximizada sem fechar o computador
+    comp._keyHandler({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    ok(win.geom.max === false && comp.isOpen === true, 'ESC restaura janela maximizada antes de fechar');
+    ok(win.geom.left === orig.left && win.geom.top === orig.top && win.geom.w === orig.w && win.geom.h === orig.h, 'restaurar devolve geometria original');
+    ok(!win.el.classList.contains('max') && win.el.style.width === orig.w + 'px', 'estilo restaurado');
+    // duplo clique na barra de título maximiza/restaura
+    head.dispatchEvent({ type: 'dblclick', bubbles: true });
+    ok(win.geom.max === true, 'duplo clique maximiza');
+    head.dispatchEvent({ type: 'dblclick', bubbles: true });
+    ok(win.geom.max === false && win.geom.w === orig.w, 'duplo clique restaura');
+    // arrastar pela barra
+    head.dispatchEvent({ type: 'pointerdown', pointerId: 3, clientX: 100, clientY: 40, preventDefault() {} });
+    head.dispatchEvent({ type: 'pointermove', pointerId: 3, clientX: 130, clientY: 60 });
+    head.dispatchEvent({ type: 'pointerup', pointerId: 3 });
+    ok(win.geom.left === orig.left + 30 && win.geom.top === orig.top + 20, 'arrastar move a janela (+30,+20)');
+    ok(win.el.style.left === (orig.left + 30) + 'px', 'estilo acompanha arraste');
+    // redimensionar pela alça
+    const resizer = win.el.querySelector('.vwin-resize');
+    resizer.dispatchEvent({ type: 'pointerdown', pointerId: 4, clientX: 200, clientY: 200, preventDefault() {}, stopPropagation() {} });
+    resizer.dispatchEvent({ type: 'pointermove', pointerId: 4, clientX: 280, clientY: 260 });
+    resizer.dispatchEvent({ type: 'pointerup', pointerId: 4 });
+    ok(win.geom.w > orig.w && win.geom.h >= orig.h, 'alça aumenta a largura (até o limite da tela) (' + win.geom.w + 'x' + win.geom.h + ')');
+    ok(spy.count('windowResize') === 1, 'som windowResize ao soltar a alça');
+    const rw = win.geom.w, rh = win.geom.h;
+    // limite mínimo: encolher muito não passa do mínimo
+    resizer.dispatchEvent({ type: 'pointerdown', pointerId: 5, clientX: 300, clientY: 300, preventDefault() {}, stopPropagation() {} });
+    resizer.dispatchEvent({ type: 'pointermove', pointerId: 5, clientX: -900, clientY: -900 });
+    resizer.dispatchEvent({ type: 'pointerup', pointerId: 5 });
+    ok(win.geom.w >= 300 && win.geom.h >= 200 && win.geom.w < rw && win.geom.h < rh, 'redimensionar respeita mínimo 300x200 (' + win.geom.w + 'x' + win.geom.h + ')');
+    // a partir do mínimo, a alça volta a crescer
+    const mw = win.geom.w, mh = win.geom.h;
+    resizer.dispatchEvent({ type: 'pointerdown', pointerId: 8, clientX: 100, clientY: 100, preventDefault() {}, stopPropagation() {} });
+    resizer.dispatchEvent({ type: 'pointermove', pointerId: 8, clientX: 180, clientY: 170 });
+    resizer.dispatchEvent({ type: 'pointerup', pointerId: 8 });
+    ok(win.geom.w > mw && win.geom.h > mh, 'alça aumenta largura e altura a partir do mínimo (' + win.geom.w + 'x' + win.geom.h + ')');
+    // maximizada não arrasta nem redimensiona
+    win.toggleMax();
+    const maxGeom = { w: win.geom.w, h: win.geom.h, left: win.geom.left, top: win.geom.top };
+    head.dispatchEvent({ type: 'pointerdown', pointerId: 6, clientX: 50, clientY: 20, preventDefault() {} });
+    head.dispatchEvent({ type: 'pointermove', pointerId: 6, clientX: 90, clientY: 40 });
+    head.dispatchEvent({ type: 'pointerup', pointerId: 6 });
+    ok(win.geom.left === maxGeom.left && win.geom.top === maxGeom.top, 'janela maximizada não é arrastada');
+    ok(win.el.style.left === '0px' && win.el.style.top === '0px' && win.el.style.width === '100%', 'estilo maximizado permanece colado na tela');
+    resizer.dispatchEvent({ type: 'pointerdown', pointerId: 7, clientX: 100, clientY: 100, preventDefault() {}, stopPropagation() {} });
+    resizer.dispatchEvent({ type: 'pointermove', pointerId: 7, clientX: 300, clientY: 300 });
+    resizer.dispatchEvent({ type: 'pointerup', pointerId: 7 });
+    ok(win.geom.w === maxGeom.w && win.geom.h === maxGeom.h, 'janela maximizada não redimensiona');
+    win.toggleMax();
+    // badge de entrega ativa: '!' verde
+    state.data.stock.pacotes = 6;
+    const off = state.data.deliveries.offers[0];
+    ok(state.acceptDelivery(off.id).ok, 'aceita oferta pelo estado');
+    const badge = document.querySelector('#vantaIcons [data-badge="orders"]');
+    ok(badge.textContent === '!' && badge.style.background === '#7dffb0' && comp.windows.get('orders').body.textContent.includes('ENTREGA ATIVA'), 'entrega ativa: badge ! verde e app atualizado');
+    // mensagens: badge de não lidas
+    const unread = state.data.threads.reduce((n, t) => n + t.unread, 0);
+    const msgBadge = document.querySelector('#vantaIcons [data-badge="messages"]');
+    ok(msgBadge.textContent === String(unread) && msgBadge.style.display === 'inline-block', 'badge de mensagens mostra não lidas (' + unread + ')');
+    // trocar aba do navegador recria a janela com a opção nova
+    const b1 = comp.openApp('browser', { tab: 'market' });
+    ok(b1 && comp.windows.get('browser').body.textContent.includes('NÓS VPN'), 'navegador abre no mercado');
+    const b2 = comp.openApp('browser', { tab: 'vazio' });
+    ok(b2 && b2 !== b1 && !!b2.body.querySelector('.site-page.site-vazio'), 'pedir outra aba recria a janela do navegador');
+    ok(comp.openApp('browser', { tab: 'vazio' }) === b2, 'mesma aba apenas foca a janela existente');
+    // fechar janela
+    const beforeClose = comp.windows.size;
+    comp.closeWindow('browser');
+    ok(comp.windows.size === beforeClose - 1 && !comp.windows.has('browser'), 'closeWindow remove janela');
+    // ESC sem maximizada fecha o computador
+    comp._keyHandler({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    ok(comp.isOpen === false && compRoot.classList.contains('hidden') && events.close[events.close.length - 1] === 'esc', 'ESC fecha o computador');
+    ok(comp.windows.size === 0, 'fechar limpa janelas');
+    comp.open(); comp.close('exit');
+    ok(events.close[events.close.length - 1] === 'exit' && spy.count('windowOpen') >= 3, 'ciclo abrir/fechar completo');
+  } catch (e) { ok(false, 'VANTA: ' + errMsg(e)); }
+
+  // ======================================================================
+  // ============ M3: SISTEMAS (estado, mundo, IU, terminal, PWA) =========
+  // ======================================================================
+  const m3 = await import('../src/data/m3.js');
+  const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
+  const mkM3Seller = () => {
+    const s = new GameState();
+    s.data.time.minutes = 1400;
+    s.data.lastProcessedMin = 1400;
+    s.data.market.nextEventAt = 99999;
+    s.data.vpn.owned.push('vpn_edge');
+    s.data.gear.gloves = true;
+    s.data.gear.camera = true;
+    s.data.stock.pacotes = 12;
+    return s;
+  };
+
+  section('M3 — fome, sofá, equipamento e fotos');
+  try {
+    const s = new GameState();
+    const evs = [];
+    s.subscribe((st, reason) => evs.push(reason));
+    ok(s.data.hunger === 80 && s.hungerLabel() === 'SACIADO' && s.moveScale() === 1, 'fome inicial: saciedade 80, SACIADO, ritmo 1');
+    s.tickHunger(1000);
+    ok(Math.abs(s.data.hunger - 74) < 1e-6 && evs.includes('hunger'), 'fome cai 0,006/s (1000 s → 74) e emite hunger');
+    s.data.hunger = 80; s.tickHunger(100, { moving: true });
+    ok(Math.abs(s.data.hunger - (80 - 0.006 * 1.35 * 100)) < 1e-6, 'andar gasta 35% mais fome');
+    s.data.hunger = 80; s.tickHunger(100, { resting: true });
+    ok(Math.abs(s.data.hunger - (80 - 0.006 * 0.4 * 100)) < 1e-6, 'descansar gasta 60% menos fome');
+    s.data.hunger = 0; s.tickHunger(500); ok(s.data.hunger === 0, 'fome não fica negativa');
+    for (const [h, label, sc] of [[100, 'SACIADO', 1], [70, 'SACIADO', 1], [69, 'FOME LEVE', 1], [35, 'FOME LEVE', 1], [34, 'FAMINTO', 1], [18, 'FAMINTO', 1], [17.9, 'FAMINTO', 0.9], [15, 'FAMINTO', 0.9], [14.9, 'SEM ENERGIA', 0.9], [0, 'SEM ENERGIA', 0.78]]) {
+      s.data.hunger = h;
+      ok(s.hungerLabel() === label && s.moveScale() === sc, 'fome ' + h + ' → ' + label + ' / ritmo ' + sc);
+    }
+    // comer
+    const sFood = new GameState();
+    sFood.data.hunger = 40;
+    const rCafe = sFood.eatFood('cafe');
+    ok(rCafe.ok && rCafe.hunger === 54 && sFood.data.player.money === 1228 && sFood.data.stats.meals === 1, 'café custa R$ 12 e sacia +14');
+    ok(sFood.flag('ateOnce') && sFood.data.transactions[0].label === 'Mercado · Café preto', 'comer marca ateOnce e registra transação');
+    sFood.data.hunger = 90;
+    const rMarmita = sFood.eatFood('marmita', { price: 30, place: 'Lanchonete 24H' });
+    ok(rMarmita.ok && sFood.data.hunger === 100 && sFood.data.player.money === 1198, 'marmita sacia até o teto 100 e aceita preço/local');
+    ok(!sFood.eatFood('nao_existe').ok, 'comida inválida é recusada');
+    sFood.data.player.money = 0;
+    ok(!sFood.eatFood('cesta').ok && sFood.data.hunger === 100, 'sem dinheiro não come');
+    // sofá
+    const sSofa = new GameState();
+    sSofa.data.heat = 20; sSofa.data.hunger = 80;
+    const rest = sSofa.restOnSofa(60);
+    ok(rest.ok && rest.minutes === 60 && Math.abs(rest.hunger - 78.2) < 1e-6 && rest.heat === 17, 'sofá 1 h: fome −1,8 e calor −3');
+    ok(sSofa.flag('restedOnce') && evs.length >= 0, 'descansar marca restedOnce');
+    ok(sSofa.restOnSofa(5).minutes === 15 && sSofa.restOnSofa(999).minutes === 240 && sSofa.restOnSofa(undefined).minutes === 60, 'sofá limita 15..240 min e padrão 60');
+    // equipamento
+    const sGear = new GameState();
+    ok(!sGear.hasGear('gloves') && !sGear.hasGear('camera'), 'começa sem luvas nem câmera');
+    ok(sGear.buyGear('gloves').ok && sGear.hasGear('gloves') && sGear.data.player.money === 1150 && sGear.flag('boughtGloves'), 'comprar luvas por R$ 90');
+    ok(!sGear.buyGear('gloves').ok, 'não compra luvas duas vezes');
+    ok(sGear.buyGear('camera').ok && sGear.data.player.money === 970 && sGear.flag('boughtCamera'), 'comprar câmera por R$ 180');
+    ok(!sGear.buyGear('nao_existe').ok, 'equipamento inválido recusado');
+    sGear.data.player.money = 0;
+    ok(!sGear.buyGear('gloves').ok, 'sem dinheiro não compra equipamento');
+    // fotos
+    const sNoCam = new GameState();
+    sNoCam.data.stock.pacotes = 2;
+    ok(!sNoCam.takePhoto().ok, 'sem câmera não tira foto');
+    sNoCam.data.gear.camera = true;
+    sNoCam.data.stock.pacotes = 0;
+    ok(!sNoCam.takePhoto().ok, 'sem pacotes não tira foto');
+    const realRandom = Math.random;
+    try {
+      Math.random = () => 0;
+      const sPhoto = new GameState();
+      sPhoto.data.gear.camera = true; sPhoto.data.gear.gloves = true; sPhoto.data.stock.pacotes = 4;
+      const p1 = sPhoto.takePhoto('Meu pacote');
+      ok(p1.ok && p1.photo.label === 'Meu pacote' && p1.photo.quality === 68 && p1.bareHands === false, 'foto com luvas: qualidade 68 (Math.random 0) e rótulo');
+      ok(sPhoto.data.photos.length === 1 && sPhoto.flag('photoTaken') && sPhoto.data.fedRisk === 0, 'foto salva sem risco federal com luvas');
+      const p2 = sPhoto.takePhoto();
+      ok(p2.ok && p2.photo.label === m3.PHOTO_LABELS[1], 'foto sem rótulo usa PHOTO_LABELS em ciclo');
+      const sBare = new GameState();
+      sBare.data.gear.camera = true; sBare.data.stock.pacotes = 4;
+      const pBare = sBare.takePhoto('Sem luvas');
+      ok(pBare.ok && pBare.bareHands === true && pBare.photo.quality === 58 && sBare.data.fedRisk === 1, 'foto sem luvas: qualidade 58 e risco federal +1');
+      const long = sPhoto.takePhoto('x'.repeat(60));
+      ok(long.ok && long.photo.label.length === 28, 'rótulo da foto cortado em 28 caracteres');
+      for (let i = 0; i < 10; i++) sPhoto.takePhoto();
+      ok(sPhoto.data.photos.length === 8, 'catálogo guarda no máximo 8 fotos');
+    } finally { Math.random = realRandom; }
+    // migração de save M2 (v2) para M3 (v3)
+    const old = JSON.parse(JSON.stringify(new GameState().data));
+    old.version = 2;
+    for (const k of ['hunger', 'gear', 'photos', 'suppliers', 'store', 'market', 'shipping', 'cameras', 'records', 'recordSeq', 'fedRisk', 'bank', 'lastProcessedMin']) delete old[k];
+    const mig = new GameState(old);
+    ok(mig.data.version === 3 && mig.data.hunger === 80 && mig.data.gear.gloves === false && mig.data.store.listings.length === 0 && mig.data.fedRisk === 0 && mig.data.bank.lastAt === -999 && mig.data.market.nextEventAt === 1310, 'save v2 migra para v3 com padrões M3');
+    ok(Array.isArray(mig.data.photos) && Array.isArray(mig.data.records) && Array.isArray(mig.data.suppliers.orders), 'save v2 ganha listas M3 vazias');
+  } catch (e) { ok(false, 'M3 estado básico: ' + errMsg(e)); }
+
+  section('M3 — fornecedores, tempo, eventos e mercado NPC');
+  try {
+    // fornecedores: pedido, custo, calor, risco e limite
+    const s = new GameState();
+    const events = [];
+    s.subscribe((st, r) => events.push(r));
+    const rSul = s.orderFromSupplier('sul');
+    ok(rSul.ok && rSul.order.cost === 120 && rSul.order.units === 12 && rSul.order.arrivesAt === 1315 && rSul.order.qualityBias === 0, 'Sul: R$ 120, 12 insumos, chega em 25 min (1315)');
+    ok(s.data.player.money === 1120 && s.data.heat === 2 && s.data.fedRisk === 0 && s.flag('orderedSupplier') && events.includes('supplier'), 'Sul: calor +2, sem risco federal, flag e evento');
+    const rNorte = s.orderFromSupplier('norte');
+    ok(rNorte.ok && rNorte.order.cost === 190 && rNorte.order.arrivesAt === 1335 && rNorte.order.qualityBias === 12 && s.data.heat === 6 && s.data.player.money === 930, 'Norte: R$ 190, +12% qualidade, calor +4');
+    const rExp = s.orderFromSupplier('express');
+    ok(rExp.ok && rExp.order.cost === 260 && rExp.order.units === 14 && rExp.order.qualityBias === 18 && rExp.order.arrivesAt === 1305, 'Express: R$ 260, 14 insumos, +18%, chega em 15 min (1305)');
+    ok(s.data.heat === 12 && s.data.fedRisk === 1 && s.data.player.money === 670, 'Express (risco 12) soma calor +6 e risco federal +1');
+    ok(s.pendingSupplierOrders().length === 3 && !s.orderFromSupplier('sul').ok, 'limite de 3 pedidos em rota');
+    ok(!s.orderFromSupplier('loja_x').ok && !s.orderFromSupplier(null).ok, 'fornecedor desconhecido é recusado');
+    s.data.player.money = 0;
+    ok(!s.orderFromSupplier('sul').ok, 'sem saldo não faz pedido');
+    // chegada de lotes por processTime
+    const p = new GameState();
+    p.data.market.nextEventAt = 99999;
+    ok(p.orderFromSupplier('sul').ok && p.orderFromSupplier('norte').ok && p.orderFromSupplier('express').ok, 'três pedidos para testar chegada');
+    ok(p.processTime(1290) === null, 'processTime ignora tempo que não avançou');
+    const res1 = p.processTime(1315);
+    ok(res1 && res1.arrived.length === 2, 'em 1315 chegam Sul (1315) e Express (1305)');
+    ok(p.data.stock.insumos === 26 && p.data.stock.bias === 18 && p.pendingSupplierOrders().length === 1, 'chegada soma 26 insumos e bônus +18%');
+    const res2 = p.processTime(1335);
+    ok(res2 && res2.arrived.length === 1 && res2.arrived[0].supplierId === 'norte' && p.data.stock.insumos === 38 && p.data.stock.bias === 30, 'Norte chega em 1335; bônus limitado a 30');
+    ok(p.processTime(1335) === null && p.pendingSupplierOrders().length === 0, 'lotes não chegam duas vezes');
+    // desconto do evento Feira de fornecedores
+    const ev = new GameState();
+    ev.data.market.eventId = 'promo_fornecedor'; ev.data.market.eventUntil = 1305;
+    const mods = ev.eventMods();
+    ok(mods.id === 'promo_fornecedor' && mods.supplierDiscount === 0.18, 'evento Feira: desconto 18%');
+    const rEv = ev.orderFromSupplier('sul');
+    ok(rEv.ok && rEv.order.cost === 98 && ev.data.player.money === Math.round(1240 - 98), 'Sul com evento custa R$ 98 (18% off)');
+    // eventos dinâmicos: início, fim e próximo
+    const se = new GameState();
+    se.data.market.nextEventAt = 1310;
+    const e1 = se.processTime(1310);
+    ok(e1.events.length === 1 && e1.events[0].type === 'start' && e1.events[0].id === 'festa_rua9' && se.activeEvent(1310).title === 'Festa na Rua 9', 'evento Festa na Rua 9 começa em 1310');
+    ok(se.data.market.eventUntil === 1390 && se.eventMods(1310).demand === 0.55 && se.eventMods(1310).price === 1.08, 'Festa dura 80 min e aumenta demanda/preço');
+    const e2 = se.processTime(1390);
+    ok(e2.events.length === 1 && e2.events[0].type === 'end' && se.activeEvent(1390) === null && se.data.market.nextEventAt === 1465, 'Festa termina em 1390 e agenda próximo evento (1465)');
+    const e3 = se.processTime(1465);
+    ok(e3.events.length === 1 && e3.events[0].id === 'seca_estoque' && se.data.market.eventUntil === 1560, 'próximo evento: Estoque curto na cidade');
+    ok(se.eventMods(1465).price === 1.18 && se.eventMods(1465).demand === 0.35, 'Estoque curto aumenta preço (1,18) e demanda');
+    se.processTime(1560);
+    ok(se.data.market.nextEventAt === 1655, 'evento seguinte agendado em 1560 + 95');
+    const e4 = se.processTime(1655);
+    ok(e4.events[0].id === 'operacao_correios' && se.eventMods(1655).shippingRisk === 1.55 && se.eventMods(1655).cameraRisk === 1.2 && se.eventMods(1655).fedRisk === 4, 'Operação nos Correios: risco de envio 1,55, câmeras 1,2, fed +4');
+    for (const [id, title] of [['blitz_avenida', 'Blitz na avenida'], ['calmaria', 'Calmaria no bairro']]) {
+      const sx = new GameState(); sx.data.market.eventId = id; sx.data.market.eventUntil = 2000;
+      const em = sx.eventMods();
+      ok(em.id === id && em.title === title, 'evento ' + id + ' ativo: ' + title);
+    }
+    const bl = new GameState(); bl.data.market.eventId = 'blitz_avenida'; bl.data.market.eventUntil = 2000;
+    ok(bl.eventMods().heat === 3 && bl.eventMods().cameraRisk === 1.35 && bl.eventMods().fedRisk === 2, 'Blitz: calor +3, câmeras 1,35, fed +2');
+    const cal = new GameState(); cal.data.market.eventId = 'calmaria'; cal.data.market.eventUntil = 2000;
+    ok(cal.eventMods().shippingRisk === 0.85 && cal.eventMods().price === 0.96 && cal.eventMods().cameraRisk === 0.8, 'Calmaria: envio 0,85, preço 0,96, câmeras 0,8');
+    // risco federal passivo e decaimento
+    const sp = new GameState();
+    sp.data.market.nextEventAt = 99999;
+    sp.data.records.push({ id: 'rec_test', seq: 1, level: 1, fine: 0, at: '21:30', atMin: 1290, kind: 'abordagem', erased: false });
+    const rp = sp.processTime(1340);
+    ok(Math.abs(rp.passiveFed - 1.5) < 1e-9 && sp.data.fedRisk === 1.5, 'registro ativo sobe risco federal passivo 1,5 em 50 min (' + sp.data.fedRisk + ')');
+    const sd = new GameState();
+    sd.data.market.nextEventAt = 99999; sd.data.fedRisk = 20;
+    const rd = sd.processTime(1340);
+    ok(rd.passiveFed < 0 && sd.data.fedRisk < 20 && sd.data.fedRisk > 18, 'sem registros/calor o risco federal decai (' + sd.data.fedRisk + ')');
+    const sh = new GameState();
+    sh.data.market.eventId = 'blitz_avenida'; sh.data.market.eventUntil = 2000; sh.data.market.nextEventAt = 99999;
+    const rh = sh.processTime(1390);
+    ok(rh.passiveHeat === 8 && sh.data.heat === 8, 'evento Blitz gera calor passivo limitado a +8 a cada 100 min');
+    ok(rh.passiveFed > 0 && sh.data.fedRisk > 0, 'evento Blitz também gera risco federal passivo (' + sh.data.fedRisk + ')');
+    // expiração de entrega M2 via processTime
+    const sx = new GameState();
+    sx.data.market.nextEventAt = 99999;
+    sx.data.stock.pacotes = 10; sx.refreshOffers();
+    const off = sx.data.deliveries.offers[0];
+    ok(sx.acceptDelivery(off.id).ok, 'aceita entrega para testar expiração');
+    const rexp = sx.processTime(sx.data.deliveries.active.expiresAt + 1);
+    ok(rexp && rexp.expired && rexp.expired.expired === true && sx.data.deliveries.active === null && sx.data.heat >= 6, 'entrega ativa expira no processTime e soma calor');
+    // pedidos da loja: expiram e surgem com o tempo
+    const realRandom = Math.random;
+    try {
+      const so = mkM3Seller();
+      Math.random = () => 0;
+      const ph = so.takePhoto('Foto');
+      const ls = so.createListing({ title: 'Lote teste', price: 40, packs: 1, photoId: ph.photo.id });
+      const ord = so.spawnBuyerOrder(ls.listing.id, 1400);
+      ok(ord.id === 'so_1' && ord.buyer === m3.BUYER_NAMES[1] && ord.createdAt === 1400 && ord.expiresAt === 1470 && ord.status === 'open', 'pedido nasce com comprador, seq e expiração (+70 min)');
+      ok(ord.unitPrice === Math.round(40 * 1.02) && ord.total === ord.unitPrice && ord.packs === 1, 'preço unitário leva qualidade da foto em conta (' + ord.unitPrice + ')');
+      Math.random = () => 0.99999;
+      const rout = so.processTime(1471);
+      ok(rout && rout.storeExpired.length === 1 && rout.storeExpired[0].id === ord.id && ord.status === 'expired', 'pedido não despachado expira em 1471');
+      ok(rout.spawned.length === 0, 'com Math.random alto não surgem pedidos novos');
+      // geração de pedidos com rolagem favorável
+      const sg = mkM3Seller();
+      Math.random = () => 0;
+      const ph2 = sg.takePhoto('Foto');
+      const ls2 = sg.createListing({ title: 'Lote novo', price: 40, packs: 1, photoId: ph2.photo.id });
+      ok(!!ls2.listing, 'anúncio criado para rolagem de pedidos');
+      const rg = sg.processTime(1405);
+      ok(rg.spawned.length === 5 && sg.openStoreOrders().length === 5 && sg.data.store.seq === 5, '5 min com sorte geram 5 pedidos abertos');
+      ok(rg.spawned[0].createdAt === 1401 && rg.spawned[0].expiresAt === 1471 && rg.spawned[1].expiresAt === 1492 && rg.spawned[2].expiresAt === 1453, 'expiração alterna 50/70/90 min por pedido');
+      const rg2 = sg.processTime(1406);
+      ok(rg2.spawned.length === 1 && sg.openStoreOrders().length === 6, 'abre até 1 pedido por minuto até o limite de 6');
+      const rg3 = sg.processTime(1407);
+      ok(rg3.spawned.length === 0 && sg.openStoreOrders().length === 6 && sg.spawnBuyerOrder(null, 1407) === null, 'com 6 pedidos abertos não nascem mais');
+      // evento de demanda aumenta a chance: sem sorte não nasce, mas com evento e sorte nasce
+      const sev = mkM3Seller();
+      const ph3 = sev.takePhoto('Foto');
+      sev.createListing({ title: 'Lote festa', price: 40, packs: 1, photoId: ph3.photo.id });
+      sev.data.market.eventId = 'festa_rua9'; sev.data.market.eventUntil = 1600;
+      const rev = sev.processTime(1402);
+      ok(rev.spawned.length >= 1, 'durante evento de demanda os pedidos surgem');
+    } finally { Math.random = realRandom; }
+    // mercado NPC
+    const sn = new GameState();
+    const offers = sn.npcMarket(1290);
+    ok(offers.length === 12 && offers.every(o => o.seller && o.title && o.price >= 9 && o.quality >= 45 && o.quality <= 95 && o.stock >= 2), 'mercado NPC: 12 anúncios de 6 vendedores com preço/qualidade/estoque');
+    ok(offers.every((o, i) => i === 0 || offers[i - 1].rating > o.rating || (offers[i - 1].rating === o.rating && offers[i - 1].price <= o.price)), 'vitrine ordenada por avaliação e preço');
+    ok(offers[0].seller === 'Íris Atacado' && sn.data.market.npcStamp === 64, 'melhor avaliado primeiro e carimbo de 20 min (1290 → 64)');
+    ok(sn.npcMarket(1290) === offers, 'mesmo carimbo reaproveita a vitrine');
+    const offers2 = sn.npcMarket(1310);
+    ok(sn.data.market.npcStamp === 65 && offers2 !== offers && offers2.length === 12, 'a cada 20 min a vitrine NPC é atualizada');
+    const baseSum = offers.reduce((a, o) => a + o.price, 0);
+    const sno = new GameState();
+    sno.data.market.eventId = 'seca_estoque'; sno.data.market.eventUntil = 1400;
+    const no = sno.npcMarket(1300);
+    ok(no.reduce((a, o) => a + o.price, 0) > baseSum, 'evento de preço alto encarece a vitrine NPC');
+  } catch (e) { ok(false, 'M3 fornecedores/eventos: ' + errMsg(e)); }
+
+  section('M3 — anúncios, pedidos e despacho nos Correios');
+  try {
+    const realRandom = Math.random;
+    try {
+      Math.random = () => 0;
+      // validações de anúncio
+      const s = mkM3Seller();
+      const ph = s.takePhoto('Pacote bonito');
+      ok(ph.ok && ph.photo.quality === 68, 'foto de catálogo criada (68%)');
+      ok(!s.createListing({ title: 'Oi', price: 50 }).ok && !s.createListing({ title: 'A', price: 50, photoId: ph.photo.id }).ok, 'anúncio exige foto e título mínimo de 2 caracteres');
+      ok(!s.createListing({ title: 'Lote', price: 7, photoId: ph.photo.id }).ok && !s.createListing({ title: 'Lote', price: 601, photoId: ph.photo.id }).ok, 'preço precisa ficar entre R$ 8 e R$ 600');
+      const rl = s.createListing({ title: '  Lote especial  ', price: 55, packs: 2, photoId: ph.photo.id });
+      ok(rl.ok && rl.listing.title === 'Lote especial' && rl.listing.price === 55 && rl.listing.packs === 2 && rl.listing.active === true && rl.listing.sales === 0, 'anúncio criado ativo com título aparado, preço e pacotes');
+      ok(ph.photo.listingId === rl.listing.id && rl.listing.photoLabel === 'Pacote bonito' && rl.listing.photoQuality === 68 && s.flag('listingCreated'), 'foto vinculada ao anúncio e flag listingCreated');
+      ok(!s.createListing({ title: 'Outro', price: 50, photoId: ph.photo.id }).ok, 'foto já usada não pode ir para outro anúncio');
+      const ph2 = s.takePhoto('Foto 2');
+      const rl2 = s.createListing({ title: 'T'.repeat(60), price: 10, packs: 99, photoId: ph2.photo.id });
+      ok(rl2.ok && rl2.listing.title.length === 40 && rl2.listing.packs === 4, 'título corta em 40 e pacotes limitam a 4');
+      const rl3 = s.createListing({ title: 'PP', price: 9, packs: 0, photoId: s.takePhoto('Foto 3').photo.id });
+      ok(rl3.ok && rl3.listing.packs === 1, 'mínimo de 1 pacote por pedido');
+      ok(!s.toggleListing('ls_inexistente').ok, 'pausar anúncio inexistente falha');
+      const tg = s.toggleListing(rl.listing.id);
+      ok(tg.ok && rl.listing.active === false && s.createListing({ title: 'Sem foto', price: 20, photoId: 'ph_x' }).ok === false, 'pausar anúncio desativa');
+      ok(s.toggleListing(rl.listing.id, true).ok && rl.listing.active === true, 'reativar anúncio');
+      const rm = s.removeListing(rl2.listing.id);
+      ok(rm.ok && s.data.photos.find(p => p.id === ph2.photo.id).listingId === null && !s.data.store.listings.includes(rl2.listing), 'remover anúncio sem pedidos libera a foto');
+      // pedido + trava de remoção
+      const ord = s.spawnBuyerOrder(rl.listing.id, 1400);
+      ok(ord && ord.packs === 2 && ord.total === 112 && ord.expiresAt === 1470 && s.openStoreOrders().length === 1, 'pedido do anúncio: 2 pacotes, total R$ 112, expira em 70 min');
+      s.toggleListing(rl.listing.id, false);
+      ok(s.spawnBuyerOrder(rl.listing.id, 1400) === null, 'anúncio pausado não recebe pedido');
+      s.toggleListing(rl.listing.id, true);
+      ok(!s.removeListing(rl.listing.id).ok && s.data.store.listings.includes(rl.listing), 'não remove anúncio com pedido aberto');
+      // prévia de despacho: risco, taxas e evento
+      ok(!s.previewShipping('so_x').ok, 'prévia de pedido inexistente falha');
+      const pvDanger = s.previewShipping(ord.id, { camerasOn: true, wanted: 1, coldExit: false });
+      ok(pvDanger.ok && pvDanger.risk === 21 && pvDanger.riskHeat === 11 && pvDanger.riskFed === 8 && pvDanger.fee === 16 && pvDanger.payout === 96 && pvDanger.safe === false, 'prévia arriscada: risco 21 (câmeras+procurado+saída), taxa R$ 16, líquido R$ 96');
+      ok(pvDanger.rows.map(r => r.id).join(',') === 'cameras,wanted,exit' && pvDanger.rows[0].weight === 9 && pvDanger.rows[1].weight === 8 && pvDanger.rows[2].weight === 4, 'fatores de risco listados com pesos 9/8/4');
+      const pvGloves = s.previewShipping(ord.id, { camerasOn: true, wanted: 5, coldExit: true });
+      ok(pvGloves.rows.length === 2 && pvGloves.rows[1].id === 'wanted' && pvGloves.rows[1].weight === 24 && pvGloves.risk === 33, 'procurado nível 5 conta como 3 (peso 24); risco 9+24=33');
+      const sNaked = mkM3Seller();
+      sNaked.data.gear.gloves = false;
+      const phN = sNaked.takePhoto('Sem luvas');
+      const lsN = sNaked.createListing({ title: 'Lote N', price: 50, packs: 1, photoId: phN.photo.id });
+      const ordN = sNaked.spawnBuyerOrder(lsN.listing.id, 1400);
+      const pvN = sNaked.previewShipping(ordN.id, { camerasOn: false, wanted: 0, coldExit: true });
+      ok(pvN.ok && pvN.risk === 12 && pvN.safe === false && pvN.rows.length === 1 && pvN.rows[0].id === 'gloves' && pvN.rows[0].weight === 12, 'sem luvas: risco 12 e único fator gloves');
+      ok(sNaked.previewShipping(ordN.id, { camerasOn: false, wanted: 0, coldExit: false }).risk === 16, 'saída vigiada soma +4');
+      const pvSafe = s.previewShipping(ord.id, { camerasOn: false, wanted: 0, coldExit: true });
+      ok(pvSafe.ok && pvSafe.risk === 0 && pvSafe.safe === true && pvSafe.rows.length === 0 && pvSafe.riskHeat === 0 && pvSafe.riskFed === 0, 'luvas + câmeras desligadas: risco 0 e despacho seguro');
+      ok(!s.previewShipping(ord.id, { now: 1471, camerasOn: false }).ok, 'pedido expirado não pode ser despachado');
+      s.data.stock.pacotes = 1;
+      ok(!s.previewShipping(ord.id, { camerasOn: false }).ok, 'pacotes insuficientes bloqueiam despacho');
+      s.data.stock.pacotes = 12;
+      // evento Operação nos Correios
+      const sev = mkM3Seller();
+      const phE = sev.takePhoto('Foto E');
+      const lsE = sev.createListing({ title: 'Lote E', price: 50, packs: 1, photoId: phE.photo.id });
+      const ordE = sev.spawnBuyerOrder(lsE.listing.id, 1400);
+      sev.data.market.eventId = 'operacao_correios'; sev.data.market.eventUntil = 1480;
+      const pvE = sev.previewShipping(ordE.id, { camerasOn: true, wanted: 0, coldExit: true });
+      ok(pvE.ok && pvE.risk === 42 && pvE.safe === false && pvE.event === 'operacao_correios', 'Operação nos Correios: risco 42 com câmeras ligadas');
+      ok(pvE.rows.some(r => r.id === 'event' && r.weight === 17) && pvE.rows.some(r => r.id === 'cameras' && r.weight === 11), 'evento pesa 17 e câmeras 11 na Operação');
+      const cal = mkM3Seller();
+      const phC = cal.takePhoto('Foto C');
+      const lsC = cal.createListing({ title: 'Lote C', price: 50, packs: 1, photoId: phC.photo.id });
+      const ordC = cal.spawnBuyerOrder(lsC.listing.id, 1400);
+      cal.data.market.eventId = 'calmaria'; cal.data.market.eventUntil = 1480;
+      const pvC = cal.previewShipping(ordC.id, { camerasOn: true, wanted: 0, coldExit: true });
+      ok(pvC.ok && pvC.risk === 6 && pvC.safe === true && pvC.rows.length === 1 && pvC.rows[0].id === 'cameras' && pvC.rows[0].weight === 7, 'Calmaria reduz risco: câmeras 7,2 → risco final 6 (seguro)');
+      // despacho seguro
+      const ss = mkM3Seller();
+      const phS = ss.takePhoto('Foto S');
+      const lsS = ss.createListing({ title: 'Lote S', price: 55, packs: 2, photoId: phS.photo.id });
+      const ordS = ss.spawnBuyerOrder(lsS.listing.id, 1400);
+      const moneyBefore = ss.data.player.money;
+      const ship = ss.shipOrder(ordS.id, { now: 1400, camerasOn: false, wanted: 0, coldExit: true });
+      ok(ship.ok && ship.payout === 96 && ship.fee === 16 && ship.risk === 0 && ship.safe === true && ship.heat === 0 && ship.fed === 0, 'despacho seguro retorna líquido R$ 96 e risco 0');
+      ok(ss.data.player.money === moneyBefore + 96 && ss.data.stock.pacotes === 10 && ordS.status === 'shipped' && ordS.payout === 96 && ordS.shippedAt === 1400, 'despacho credita líquido, baixa pacotes e encerra pedido');
+      ok(ss.data.shipping.history.length === 1 && ss.data.shipping.history[0].id === 'ship_1' && ss.data.shipping.history[0].safe === true && ss.data.shipping.history[0].atMin === 1400, 'histórico de envio registrado');
+      ok(lsS.listing.sales === 1 && ss.data.store.sales === 1 && ss.data.store.revenue === 96 && ss.data.stats.shipments === 1 && ss.flag('shippedOnce'), 'vendas, receita, estatística e flag atualizados');
+      ok(ss.data.heat === 0 && ss.data.fedRisk === 0, 'despacho seguro não gera calor nem risco federal');
+      // despacho arriscado
+      const sr = mkM3Seller();
+      const phR = sr.takePhoto('Foto R');
+      const lsR = sr.createListing({ title: 'Lote R', price: 55, packs: 2, photoId: phR.photo.id });
+      const ordR = sr.spawnBuyerOrder(lsR.listing.id, 1400);
+      const mR = sr.data.player.money;
+      sr.data.gear.gloves = false;
+      const shipR = sr.shipOrder(ordR.id, { now: 1400, camerasOn: true, wanted: 2, coldExit: false });
+      ok(shipR.ok && shipR.risk === 41 && shipR.heat === 21 && shipR.fed === 16 && shipR.safe === false, 'despacho arriscado: risco 41 → calor +21 e fed +16');
+      ok(sr.data.heat === 21 && sr.data.fedRisk === 16 && sr.data.player.money === mR + 96, 'calor e risco federal aplicados no despacho');
+      ok(sr.data.shipping.history[0].safe === false && sr.data.shipping.history[0].risk === 41, 'histórico marca envio arriscado');
+      // histórico limitado a 12 envios
+      for (let i = 0; i < 12; i++) { const o = sr.spawnBuyerOrder(lsR.listing.id, 1400); if (o) { sr.data.stock.pacotes = 12; sr.shipOrder(o.id, { camerasOn: false, wanted: 0, coldExit: true }); } }
+      ok(sr.data.shipping.history.length === 12 && sr.data.shipping.history[0].id === 'ship_13', 'histórico de envios mantém os 12 últimos');
+    } finally { Math.random = realRandom; }
+  } catch (e) { ok(false, 'M3 loja/envio: ' + errMsg(e)); }
+
+  section('M3 — câmeras, registros, banco e risco federal');
+  try {
+    // câmeras de rota
+    const s = new GameState();
+    ok(s.camerasOnCount() === 6 && s.camerasOffCount() === 0 && m3.CAMERAS.length === 6, '6 câmeras de rota começam ligadas');
+    ok(!s.disableCamera('cam_01').ok && s.camerasOffCount() === 0, 'desligar câmera exige nó VPN');
+    s.data.vpn.owned.push('vpn_edge');
+    ok(!s.disableCamera('cam_xx').ok, 'câmera desconhecida recusada');
+    const rcam = s.disableCamera('cam_01');
+    ok(rcam.ok && rcam.until === 1290 + 120 && rcam.minutes === 120 && s.isCameraOff('cam_01') && s.camerasOffCount() === 1 && s.camerasOnCount() === 5, 'desligar câmera 01 por 120 min de jogo');
+    ok(s.data.fedRisk === 1 && s.flag('cameraDisabled'), 'desligar câmera soma +1 de risco federal e marca flag');
+    ok(!s.disableCamera('cam_01').ok, 'câmera já desligada recusada');
+    ok(!s.isCameraOff('cam_01', 1410) && s.isCameraOff('cam_01', 1409), 'câmera volta sozinha ao completar 120 min');
+    // registros policiais
+    ok(s.caughtByPolice()?.caught === false && s.activeRecords().length === 0, 'sem calor não há abordagem nem registro');
+    const sp = new GameState();
+    sp.addHeat(30);
+    sp.data.stock.pacotes = 4;
+    const caught = sp.caughtByPolice(5000);
+    ok(caught.caught === true && caught.fine === 220 && caught.pacotes === 4 && caught.level === 2, 'abordagem nível 2: multa R$ 220 e apreende 4 pacotes');
+    ok(sp.data.player.money === 1020 && sp.data.stock.pacotes === 0 && sp.data.heat === 8 && sp.data.lastHeatAt === 5000 && sp.data.stats.caught === 1, 'abordagem cobra multa, zera pacotes e esfria calor para 8');
+    ok(sp.activeRecords().length === 1 && sp.data.records[0].seq === 1 && sp.data.records[0].level === 2 && sp.data.records[0].fine === 220 && sp.data.records[0].kind === 'abordagem' && !sp.data.records[0].erased, 'abordagem grava registro de nome/rosto no banco fictício');
+    ok(sp.data.fedRisk === 7, 'registro nível 2 soma risco federal +7');
+    sp.data.player.money = 40; sp.addHeat(12); sp.data.stock.pacotes = 0;
+    const caught2 = sp.caughtByPolice(6000);
+    ok(caught2.fine === 40 && sp.data.player.money === 0 && sp.activeRecords().length === 2, 'multa limitada ao saldo disponível e novo registro (#2)');
+    // estágios federais
+    for (const [risk, stage] of [[0, 0], [11.9, 0], [12, 1], [33, 1], [34, 2], [57, 2], [58, 3], [81, 3], [82, 4], [100, 4]]) {
+      ok(sp.fedStage(risk) === stage, 'risco ' + risk + ' → estágio federal ' + stage);
+    }
+    ok(new GameState().fedStage() === 0 && new GameState().fedStageLabel() === 'SEM ALERTA' && m3.FED_STAGE_LABELS[0] === '', 'estágio 0 sem alerta');
+    sp.data.fedRisk = 60;
+    ok(sp.fedStageLabel() === 'MANDADO EMITIDO' && sp.data.fedRisk === 60, 'estágio 3: MANDADO EMITIDO');
+    sp.data.fedRisk = 90;
+    ok(sp.fedStageLabel() === 'CERCO NA PORTA', 'estágio 4: CERCO NA PORTA');
+    // fatores de risco
+    const sf = new GameState();
+    const factors0 = sf.riskFactors();
+    ok(factors0.length === 7 && factors0.map(f => f.id).join(',') === 'records,gloves,cameras,correios,heat,photos,bank', 'risco federal lista 7 fatores na ordem');
+    ok(factors0.every(f => f.active === false), 'estado limpo não tem fatores ativos');
+    sf.data.records.push({ id: 'r1', seq: 1, level: 1, erased: false });
+    sf.data.stock.pacotes = 2;
+    sf.data.heat = 50;
+    sf.data.vpn.owned.push('vpn_edge');
+    sf.disableCamera('cam_01');
+    sf.data.stats.bankFails = 1;
+    const ff = sf.riskFactors();
+    const byId = id => ff.find(f => f.id === id);
+    ok(byId('records').active && byId('records').weight === 6, 'fator registros ativo (peso 6 por registro)');
+    ok(byId('gloves').active && byId('gloves').weight === 8, 'fator luvas ativo com pacotes e sem luvas');
+    ok(byId('cameras').active && byId('cameras').weight === 5, 'fator câmeras ativo com pacotes e câmeras ligadas');
+    ok(byId('correios').active && byId('correios').weight === 6, 'fator Correios ativo sem proteção');
+    ok(byId('heat').active && byId('heat').weight === 8, 'fator calor ativo a partir de 48%');
+    ok(!byId('photos').active && !byId('bank').active === false && byId('bank').active, 'fator banco ativo após falha; fotos inativo sem pedidos parados');
+    for (let i = 0; i < 3; i++) sf.data.store.orders.push({ id: 'sox' + i, listingId: 'l', buyer: 'x', packs: 1, unitPrice: 10, total: 10, createdAt: 0, expiresAt: 9999, status: 'open' });
+    ok(sf.riskFactors().find(f => f.id === 'photos').active === true && sf.riskFactors().find(f => f.id === 'photos').weight === 12, '3 pedidos abertos ativam fator fotos/pedidos (peso 12)');
+    sf.data.gear.gloves = true;
+    for (const c of m3.CAMERAS) sf.data.cameras.off[c.id] = 9999;
+    const fClean = sf.riskFactors();
+    ok(!fClean.find(f => f.id === 'gloves').active && !fClean.find(f => f.id === 'cameras').active && !fClean.find(f => f.id === 'correios').active, 'luvas + câmeras desligadas desativam fatores de manuseio/câmeras/Correios');
+    // expurgo no banco Atlas
+    const sb = new GameState();
+    ok(!sb.startBankBreach().ok, 'expurgo exige nó VPN');
+    sb.data.vpn.owned.push('vpn_edge');
+    ok(!sb.startBankBreach().ok, 'expurgo exige registro ativo');
+    sb.data.records.push({ id: 'r1', seq: 1, level: 2, fine: 220, at: '21:30', atMin: 1290, kind: 'abordagem', erased: false });
+    const sbInfo = sb.startBankBreach();
+    ok(sbInfo.ok && sbInfo.steps === 3 && sbInfo.records === 1 && sbInfo.capacity === 1, 'expurgo com 1 nó VPN: 3 passos');
+    sb.data.vpn.owned.push('vpn_cyan');
+    const sbInfo2 = sb.startBankBreach();
+    ok(sbInfo2.ok && sbInfo2.steps === 2 && sbInfo2.capacity === 3, 'com 3 nós VPN: 2 passos (mínimo)');
+    // falha no expurgo
+    sb.data.heat = 20; sb.data.fedRisk = 10;
+    const fail = sb.finishBankBreach(false, 1300);
+    ok(fail.ok === false && sb.data.stats.bankFails === 1 && sb.data.bank.attempts === 1 && sb.data.bank.lastAt === 1300, 'falha no expurgo conta tentativa e marca cooldown');
+    ok(sb.data.fedRisk === 24 && sb.data.heat === 28 && sb.activeRecords().length === 1, 'falha soma +14 risco federal e +8 calor; registro permanece');
+    sb.data.time.minutes = 1305;
+    ok(!sb.startBankBreach().ok, 'cooldown de 10 min bloqueia nova tentativa');
+    sb.data.time.minutes = 1310;
+    ok(sb.startBankBreach().ok, 'após 10 min de jogo pode tentar de novo');
+    // sucesso no expurgo
+    sb.data.heat = 60; sb.data.fedRisk = 40;
+    const succ = sb.finishBankBreach(true, 1310);
+    ok(succ.ok && succ.erased === 1 && succ.heatLost === 40 && succ.fedRisk === 10, 'expurgo apaga 1 registro, calor −40 e fed −30');
+    ok(sb.data.records[0].erased === true && sb.activeRecords().length === 0 && sb.data.heat === 20 && sb.data.fedRisk === 10, 'registro marcado como apagado e atributos atualizados');
+    ok(sb.data.stats.bankErases === 1 && sb.flag('bankErased') && sb.data.bank.attempts === 2, 'estatística e flag de expurgo concluído');
+    ok(!sb.startBankBreach().ok, 'sem registros ativos não inicia novo expurgo');
+    // cerco federal (raid)
+    const sr = new GameState();
+    sr.data.fedRisk = 70;
+    sr.data.player.money = 1240;
+    sr.data.stock.pacotes = 5; sr.data.stock.bias = 9;
+    sr.data.heat = 80;
+    sr.data.deliveries.active = { client: 'x', need: 1 };
+    sr.data.store.orders.push({ id: 'o1', status: 'open' }, { id: 'o2', status: 'open' }, { id: 'o3', status: 'shipped' });
+    const raid = sr.federalRaid(7000);
+    ok(raid.ok && raid.stage === 3 && raid.fine === 750 && raid.pacotes === 5, 'cerco estágio 3: multa R$ 750 e apreende 5 pacotes');
+    ok(sr.data.player.money === 490 && sr.data.stock.pacotes === 0 && sr.data.stock.bias === 0 && sr.data.deliveries.active === null, 'cerco limpa pacotes, bônus e entrega ativa');
+    ok(sr.data.store.orders.find(o => o.id === 'o1').status === 'seized' && sr.data.store.orders.find(o => o.id === 'o3').status === 'shipped', 'pedidos abertos viram apreendidos; enviados permanecem');
+    ok(sr.data.fedRisk === 22 && sr.data.heat === 10 && sr.data.lastHeatAt === 7000 && sr.data.stats.fedCaught === 1, 'cerco reduz calor, reinicia risco em 22% e conta captura');
+    sr.data.player.money = 100; sr.data.fedRisk = 0;
+    ok(sr.federalRaid(8000).fine === 100 && sr.data.player.money === 0, 'multa federal não deixa saldo negativo');
+    ok(sr.data.fedRisk === 22 && sr.fedStage() === 1 && sr.fedStageLabel() === 'MONITORADO', 'após cerco fica no estágio 1 (MONITORADO)');
+  } catch (e) { ok(false, 'M3 câmeras/banco/federal: ' + errMsg(e)); }
+
+  section('M3 — mundo: 6 quadras, streaming, POIs, sofá e câmeras');
+  try {
+    street.setDoorOpen(false, true);
+    ok(Array.isArray(street.chunks) && street.chunks.length === 6 && street.chunks.map(c => c.id).join(',') === '1,2,3,4,5,6', 'rua tem 6 chunks (quadras 1..6)');
+    ok(street.chunkAtX(-200).id === 1 && street.chunkAtX(-130).id === 1 && street.chunkAtX(-50).id === 3 && street.chunkAtX(-50.1).id === 2 && street.chunkAtX(0).id === 4 && street.chunkAtX(50).id === 5 && street.chunkAtX(74).id === 5 && street.chunkAtX(100).id === 6 && street.chunkAtX(200).id === 6, 'chunkAtX mapeia quadras e bordas');
+    ok(street.chunkById(3).short === 'Q3' && street.chunkById(999).id === 1, 'chunkById encontra Q3 e cai no primeiro para id inválido');
+    ok(street.STREAM_RADIUS === 62 && street.ALWAYS_ON_CHUNKS.join(',') === '4', 'raio de streaming 62 e quadra 4 sempre ativa');
+    street.setEnabled(true);
+    street.updateStreaming({ x: 0, z: 0 });
+    ok(street.getActiveChunks().join(',') === '3,4', 'streaming em x=0 ativa quadras 3 e 4');
+    street.updateStreaming({ x: -122, z: 0 });
+    ok(street.getActiveChunks().join(',') === '1,2,4', 'streaming em x=-122 ativa 1, 2 e 4');
+    const c1 = street.chunkById(1), c2 = street.chunkById(2), c3 = street.chunkById(3), c4 = street.chunkById(4), c6 = street.chunkById(6);
+    ok(c1.node.isEnabled() && c2.node.isEnabled() && !c3.node.isEnabled() && !c6.node.isEnabled(), 'chunks ativos ligam nó e inativos desligam');
+    street.updateStreaming({ x: 122, z: 0 });
+    ok(street.getActiveChunks().join(',') === '4,5,6', 'streaming em x=122 ativa 4, 5 e 6');
+    ok(!c3.node.isEnabled() && c3.lights.every(l => !l.isEnabled()) && c4.lights.every(l => l.isEnabled()), 'quadra inativa desliga luzes; quadra 4 mantém luzes');
+    street.updateStreaming({ x: 0, z: 0 });
+    ok(street.getActiveChunks().join(',') === '3,4', 'streaming volta para 3,4 em x=0');
+    const poiInts = street.interactables.filter(i => i.id.indexOf('poi_') === 0);
+    ok(poiInts.length === 5 && poiInts.map(i => i.poiId).sort().join(',') === 'correios,diner,gear,market,oficina', '5 POIs interativos na rua');
+    ok(poiInts.every(i => i.region === 'street' && m3.POIS.some(p => p.id === i.poiId && p.label === i.label)), 'POIs usam rótulos e região street do catálogo');
+    const doorInt = street.interactables.find(i => i.id === 'homeDoor');
+    ok(!!doorInt && doorInt.label === 'Abrir a porta' && doorInt.region === 'street', 'porta do apto 04 continua interativa na rua');
+    ok(apt.interactables.length === 8 && apt.interactables.some(i => i.id === 'sofa' && i.label === 'Descansar no sofá (1 h)'), 'apto tem 8 interativos incluindo o sofá funcional');
+    ok(street.cameraNodes && Object.keys(street.cameraNodes).sort().join(',') === 'cam_01,cam_02,cam_03,cam_04,cam_05,cam_06', '6 câmeras de rota com LEDs próprios');
+    const camOn = street.cameraNodes.cam_01; // quadra 4 fica sempre ativa no streaming
+    ok(camOn.ledOn.isEnabled() && !camOn.ledOff.isEnabled(), 'câmera começa com LED ligado e apagado desabilitado');
+    ok(street.setCameraOff('cam_01', true) === true && !camOn.ledOn.isEnabled() && camOn.ledOff.isEnabled(), 'setCameraOff troca LED ligado/desligado');
+    ok(street.setCameraOff('cam_nao_existe', true) === false, 'câmera desconhecida retorna false');
+    street.setCameraOff('cam_01', false);
+    ok(camOn.ledOn.isEnabled() && !camOn.ledOff.isEnabled(), 'setCameraOff restaura LED ligado');
+  } catch (e) { ok(false, 'M3 mundo: ' + errMsg(e)); }
+
+  section('M3 — tráfego e pedestres (Crowd)');
+  try {
+    const { Crowd } = await import('../src/world/crowd.js');
+    const crowd = new Crowd(scene, mats);
+    ok(crowd.cars.length === 8 && crowd.peds.length === 8, '8 carros e 8 pedestres NPC');
+    ok(crowd.root && crowd.root.isEnabled() && crowd.enabled === true, 'crowd nasce habilitado');
+    const x0 = crowd.cars[0].x, p0 = crowd.peds[0].x;
+    crowd.update(0.1);
+    ok(crowd.cars[0].x !== x0 && crowd.peds[0].x !== p0, 'update move carros e pedestres');
+    ok(Math.abs(crowd.peds[0].legL.rotation.x + crowd.peds[0].legR.rotation.x) < 1e-9 && crowd.peds[0].legL.rotation.x !== 0, 'pernas dos pedestres balançam em oposição');
+    crowd.cars[0].x = 147.8; crowd.cars[0].dir = 1; crowd.cars[0].speed = 10;
+    crowd.update(0.1);
+    ok(near(crowd.cars[0].x, -147.2, 1e-6), 'carro no sentido leste cruza +148 e reaparece em -147.2');
+    crowd.cars[4].x = -147.8; crowd.cars[4].dir = -1; crowd.cars[4].speed = 10;
+    crowd.update(0.1);
+    ok(near(crowd.cars[4].x, 147.2, 1e-6), 'carro no sentido oeste cruza -148 e reaparece em +147.2');
+    crowd.cars[0].x = 0; crowd.cars[0].dir = 1; crowd.cars[0].speed = 10;
+    crowd.update(999);
+    ok(near(crowd.cars[0].x, 1.0, 1e-6), 'dt é limitado a 0,1 s (carro anda 1 m)');
+    crowd.setEnabled(false);
+    ok(!crowd.root.isEnabled() && crowd.enabled === false, 'setEnabled(false) desliga o nó do crowd');
+    const fx = crowd.cars[0].x;
+    crowd.update(0.1);
+    ok(crowd.cars[0].x === fx, 'crowd desligado não se move');
+    crowd.setEnabled(true);
+  } catch (e) { ok(false, 'Crowd: ' + errMsg(e)); }
+
+  section('M3 — federais (Feds): observar, perseguir, cercar e prender');
+  try {
+    const { Feds } = await import('../src/world/feds.js');
+    const feds = new Feds(scene, mats);
+    ok(feds.agents.length === 4 && !!feds.suv && feds.mode === 'idle' && !feds.root.isEnabled(), 'federais nascem escondidos (4 agentes + SUV)');
+    const rIdle = feds.update(0.05, { px: 0, pz: 0, stage: 1, indoor: false });
+    ok(rIdle.mode === 'idle' && rIdle.caught === false && !feds.root.isEnabled(), 'estágio 1 permanece idle e invisível');
+    const rObs = feds.update(0.05, { px: 0, pz: 0, stage: 2, indoor: false });
+    ok(rObs.mode === 'observe' && feds.root.isEnabled() && feds.suv.x === -9 && feds.suv.z === -2.5, 'estágio 2: SUV estacionado em (-9,-2.5) observando');
+    const posts = [[-2, -8.8], [2, -8.6], [7, -8.9], [11, -8.7]];
+    ok(feds.agents.every((a, i) => near(a.x, posts[i][0]) && near(a.z, posts[i][1])) && rObs.caught === false, 'agentes ocupam os 4 postos de observação sem prender');
+    // perseguição
+    const rP0 = feds.update(0, { px: 20, pz: 0, stage: 3, indoor: false });
+    ok(rP0.mode === 'pursuit' && near(feds.suv.x, 6) && near(feds.suv.z, -2.5), 'estágio 3: SUV entra 14 m atrás do jogador (x=6)');
+    feds.update(0.1, { px: 20, pz: 0, stage: 3, indoor: false });
+    ok(near(feds.suv.x, 7.4, 1e-6) && near(Math.abs(feds.suv.yaw), Math.PI / 2, 1e-6), 'SUV persegue pela pista a 14 m/s e vira para +X');
+    let rIn = null;
+    for (let i = 0; i < 500; i++) rIn = feds.update(0.1, { px: 3, pz: -8, stage: 3, indoor: true });
+    const sur = [[1, -9.6], [5, -9.6], [2, -8.4], [4, -8.4]];
+    ok(rIn.caught === false && feds.agents.every((a, i) => Math.hypot(a.x - sur[i][0], a.z - sur[i][1]) <= 0.05), 'jogador no apto: agentes vão à porta (postos de cerco) e não prendem');
+    let caughtRes = null, steps = 0;
+    for (; steps < 100; steps++) {
+      const r = feds.update(0.1, { px: 10, pz: -8, stage: 3, indoor: false });
+      if (r.caught) { caughtRes = r; break; }
+    }
+    ok(!!caughtRes && feds.cooldown === 8, 'perseguição a pé alcança e prende (cooldown 8 s)');
+    ok(feds.agents.every((a, i) => near(a.x, sur[i][0]) && near(a.z, sur[i][1])), 'após captura agentes voltam aos postos de cerco');
+    const rCd = feds.update(0.1, { px: feds.agents[0].x, pz: feds.agents[0].z, stage: 3, indoor: false });
+    ok(rCd.caught === false && feds.cooldown > 7, 'cooldown impede nova captura imediata');
+    // cerco na porta (estágio 4) com instância nova
+    const feds4 = new Feds(scene, mats);
+    feds4.update(0, { px: -100, pz: 0, stage: 4, indoor: false });
+    ok(feds4.mode === 'surround' && near(feds4.suv.x, 3) && feds4.agents.every((a, i) => near(a.x, sur[i][0]) && near(a.z, sur[i][1])), 'estágio 4: federais cercam a porta do apto');
+    let doorCatch = false;
+    for (let i = 0; i < 30; i++) {
+      const r = feds4.update(0.1, { px: -100, pz: -8, stage: 4, indoor: false });
+      if (r.caught) doorCatch = true;
+    }
+    ok(!doorCatch && feds4.agents.every(a => Math.hypot(a.x - 3, a.z + 10.2) <= 0.05), 'jogador longe: agentes ficam parados na porta (3,-10.2) sem prender');
+    let c4 = false, n4 = 0;
+    for (; n4 < 60; n4++) {
+      if (feds4.update(0.1, { px: 3, pz: -9.6, stage: 4, indoor: false }).caught) { c4 = true; break; }
+    }
+    ok(c4 && feds4.cooldown === 8, 'jogador perto da porta no estágio 4 é interceptado');
+    // giroflex pulsante
+    feds4.update(0, { px: 0, pz: 0, stage: 0, now: 0 });
+    ok(near(mats.fedBeacon.emissiveColor.r, 0.65, 1e-9), 'beacon federal em now=0 tem r=0.65');
+    feds4.update(0, { px: 0, pz: 0, stage: 0, now: Math.PI / 12 });
+    ok(near(mats.fedBeacon.emissiveColor.r, 1.0, 1e-9), 'beacon federal em now=π/12 tem r=1.0');
+    // liga/desliga
+    feds4.update(0, { px: 0, pz: 0, stage: 4, indoor: false });
+    feds4.setEnabled(false);
+    ok(!feds4.root.isEnabled() && feds4.enabled === false, 'setEnabled(false) esconde os federais');
+    const rOff = feds4.update(0.1, { px: 3, pz: -9.6, stage: 4, indoor: false });
+    ok(rOff.caught === false, 'federais desligados não prendem');
+    feds4.setEnabled(true);
+    ok(feds4.root.isEnabled(), 'reativar com modo cercar mostra os federais de novo');
+    feds4.setEnabled(false);
+  } catch (e) { ok(false, 'Feds: ' + errMsg(e)); }
+
+  section('M3 — minimapa suave e semi-transparente');
+  try {
+    const { Minimap, worldToMap } = await import('../src/ui/minimap.js');
+    const pt = worldToMap(10, -5, 0, 0, 180, 110, 1.15);
+    ok(near(pt.x, 101.5) && near(pt.y, 49.25), 'worldToMap converte mundo para pixels do minimapa');
+    const mcan = document.createElement('canvas');
+    const mlabel = document.createElement('div');
+    const mevent = document.createElement('div');
+    const mm = new Minimap({ canvas: mcan, labelEl: mlabel, eventEl: mevent });
+    ok(mm.w === 180 && mm.h === 110 && near(mm.scale, 1.15) && !!mm.ctx, 'minimapa padrão 180x110, escala 1,15 e contexto 2D');
+    mm.update(0.016, { px: 0, pz: 0 });
+    ok(mm.camX === 0 && mm.camZ === 0, 'primeiro update centraliza a câmera no jogador');
+    mm.update(0.1, { px: 20, pz: 5 });
+    const k = 1 - Math.exp(-0.6);
+    ok(near(mm.camX, 20 * k, 1e-5) && near(mm.camZ, 5 * k, 1e-5), 'câmera do minimapa suaviza com exponencial (k=' + k.toFixed(4) + ')');
+    mm.update(0.1, { px: 20, pz: 5, yaw: 0.5, blockName: 'Quadra 4 · Apto 04', eventTitle: 'Festa na Rua 9', isCameraOff: () => false, police: { x: 0, z: 0, chasing: true }, car: { x: 5.2, z: -5.1, yaw: 1 }, crowd: { cars: [{ x: 0, z: -2.2 }], peds: [{ x: 1, z: 8.8 }] }, feds: { mode: 'observe', suv: { x: -9, z: -2.5 }, agents: [{ x: -2, z: -8.8 }] }, dropX: 5, dropZ: 4 });
+    mm.draw();
+    ok(mlabel.textContent === 'Quadra 4 · Apto 04', 'rótulo do minimapa mostra a quadra atual');
+    ok(mevent.textContent === 'EVENTO · Festa na Rua 9', 'evento ativo aparece no minimapa');
+    mm.setVisible(false);
+    ok(mm.visible === false && mcan.style.display === 'none', 'setVisible(false) esconde o canvas');
+    mm.setVisible(true);
+    ok(mm.visible === true && mcan.style.display === 'block', 'setVisible(true) reexibe o canvas');
+    mm.resize(150, 92);
+    ok(mm.w === 150 && mm.h === 92 && mcan.width === 150 && mcan.height === 92, 'resize ajusta dimensões e canvas');
+    const bare = new Minimap({});
+    let bareOk = true;
+    try { bare.update(0.02, {}); bare.draw(); bare.setVisible(false); bare.resize(120, 80); } catch (e) { bareOk = false; }
+    ok(bareOk && bare.canvas === null, 'Minimap sem DOM é null-safe');
+  } catch (e) { ok(false, 'Minimap: ' + errMsg(e)); }
+
+  section('M3 — chips do HUD: fome, federal e quadra');
+  try {
+    const { Hud } = await import('../src/ui/hud.js');
+    const hud3 = new Hud();
+    const hst = new GameState();
+    const hChip = document.querySelector('#hungerChip'), fChip = document.querySelector('#fedChip'), bChip = document.querySelector('#blockChip');
+    hst.data.hunger = 80; hud3.update(hst, {});
+    ok(hChip.textContent === 'FOME 20% · SACIADO' && hChip.title === 'saciedade 80% · SACIADO' && !hChip.classList.contains('warn'), 'fome 20% (saciedade 80): SACIADO sem aviso');
+    hst.data.hunger = 50; hud3.update(hst, {});
+    ok(hChip.textContent === 'FOME 50% · FOME LEVE' && !hChip.classList.contains('warn') && !hChip.classList.contains('hot'), 'fome 50%: FOME LEVE sem destaque');
+    hst.data.hunger = 30; hud3.update(hst, {});
+    ok(hChip.textContent === 'FOME 70% · FAMINTO' && hChip.classList.contains('warn') && !hChip.classList.contains('hot'), 'fome 70%: FAMINTO com aviso');
+    hst.data.hunger = 10; hud3.update(hst, {});
+    ok(hChip.textContent === 'FOME 90% · SEM ENERGIA' && hChip.classList.contains('warn') && hChip.classList.contains('hot'), 'fome 90%: SEM ENERGIA em destaque quente');
+    hst.data.hunger = 0; hud3.update(hst, {});
+    ok(hChip.textContent === 'FOME 100% · SEM ENERGIA', 'fome 100%: SEM ENERGIA');
+    hst.data.fedRisk = 0; hud3.update(hst, {});
+    ok(fChip.textContent === 'FEDERAL 0%' && fChip.title === 'risco federal 0% · estágio 0' && !fChip.classList.contains('warn'), 'federal 0% sem estágio');
+    hst.data.fedRisk = 12; hud3.update(hst, {});
+    ok(fChip.textContent === 'FEDERAL 12% · MONITORADO' && !fChip.classList.contains('warn'), 'federal 12%: MONITORADO');
+    hst.data.fedRisk = 34; hud3.update(hst, {});
+    ok(fChip.textContent === 'FEDERAL 34% · INVESTIGADO' && fChip.title === 'risco federal 34% · estágio 2 (INVESTIGADO)' && fChip.classList.contains('warn') && !fChip.classList.contains('hot'), 'federal 34%: INVESTIGADO com aviso');
+    hst.data.fedRisk = 82; hud3.update(hst, {});
+    ok(fChip.textContent === 'FEDERAL 82% · CERCO NA PORTA' && fChip.title === 'risco federal 82% · estágio 4 (CERCO NA PORTA)' && fChip.classList.contains('warn') && fChip.classList.contains('hot'), 'federal 82%: CERCO NA PORTA em destaque quente');
+    hud3.update(hst, { blockName: 'Quadra 5 · Clube' });
+    ok(bChip.textContent === 'Quadra 5 · Clube' && !bChip.classList.contains('hidden'), 'chip de quadra mostra o nome');
+    hud3.update(hst, { blockName: '' });
+    ok(bChip.classList.contains('hidden'), 'chip de quadra some quando vazio');
+  } catch (e) { ok(false, 'HUD M3: ' + errMsg(e)); }
+
+  section('M3 — direção, colisão do carro, ritmo do jogador e viatura');
+  try {
+    const { Vehicle, CAR } = await import('../src/world/vehicle.js');
+    ok(CAR.maxSteer === 0.62, 'esterço máximo do sedan aumentou para 0,62 rad');
+    ok(vehicle.road.xMin === -146 && vehicle.road.xMax === 146 && vehicle.road.zMin === -5.95 && vehicle.road.zMax === 5.95, 'limites da avenida: x ±146 e pista z ±5,95');
+    const vIn = (steer, accel) => ({ moveVector: () => ({ x: steer, y: accel, m: 1 }), running: () => false, wasCode: () => false, wasPressed: () => false });
+    vehicle.reset(5.2, -5.1, Math.PI / 2, true);
+    for (let i = 0; i < 60; i++) vehicle.update(1 / 60, vIn(0, 1), []);
+    ok(vehicle.speed > 6, 'aceleração de 1 s parte de 0 e passa de 6 m/s (' + vehicle.speed.toFixed(2) + ')');
+    for (let i = 0; i < 20; i++) vehicle.update(1 / 60, vIn(1, 0.2), []);
+    ok(vehicle.steer > 0.3, 'esterço responde ao comando (> 0,3 rad: ' + vehicle.steer.toFixed(2) + ')');
+    // clamp nas bordas da avenida
+    vehicle.reset(145.8, -3.1, Math.PI / 2);
+    vehicle.speed = 15;
+    vehicle.update(0.1, vIn(0, 0), []);
+    ok(vehicle.x === 146 && vehicle.speed < 15, 'carro não passa de x=146 e perde velocidade na borda');
+    vehicle.reset(0, 5.9, 0);
+    vehicle.speed = 10;
+    vehicle.update(0.1, vIn(0, 0), []);
+    ok(vehicle.z === 5.95, 'carro não sai da pista em z=5,95');
+    // colisores do próprio carro são ignorados
+    vehicle.reset(5.2, -5.1, Math.PI / 2);
+    vehicle.speed = 10;
+    vehicle.update(0.05, vIn(0, 0), vehicle.getColliders());
+    ok(vehicle.x > 5.2 && vehicle.speed > 0, 'colisores do próprio carro não bloqueiam o movimento');
+    // parede à frente: bate e volta levemente
+    vehicle.reset(5.0, -3.1, Math.PI / 2);
+    vehicle.speed = 10;
+    vehicle.update(0.1, vIn(0, 0), [{ minX: 7.4, maxX: 7.8, minZ: -12, maxZ: 12 }]);
+    ok(vehicle.x === 5.0 && vehicle.z === -3.1 && vehicle.speed < 0, 'colisão com parede mantém posição e inverte velocidade (' + vehicle.speed.toFixed(2) + ')');
+    vehicle.reset(5.2, -5.1, Math.PI / 2, true);
+    // jogador: fome reduz o ritmo
+    const { Player } = await import('../src/world/player.js');
+    const walkInput = () => ({ moveVector: () => ({ x: 0, y: 1, m: 1 }), running: () => false, consumeMouse: () => ({ x: 0, y: 0 }), consumeTouchLook: () => ({ x: 0, y: 0 }), consumeJump: () => false });
+    const walkWith = (scale) => {
+      const p = new Player(scene, camera, walkInput(), vehicle, { regionOf, groundY });
+      p.setWorld('street', 20, -3.1, 0, 0, WORLD_BOUNDS);
+      p.speedScale = scale;
+      const ctxP = { colliders: [], interactables: [] };
+      for (let i = 0; i < 60; i++) p.update(1 / 60, ctxP);
+      return p.z + 3.1;
+    };
+    const dHalf = walkWith(0.5), dFull = walkWith(1);
+    ok(dFull > 0.3 && Math.abs(dHalf / dFull - 0.5) < 0.05, 'fome (speedScale 0.5) reduz o deslocamento a pé pela metade (' + (dHalf / dFull).toFixed(2) + ')');
+    // viatura policial M3
+    const pSpy = makeAudioSpy();
+    const pState = { catches: 0, starts: [] };
+    const pol = new Police(scene, mats, { audio: pSpy, onCatch: () => { pState.catches++; }, onChaseStart: (lvl) => pState.starts.push(lvl) });
+    ok(pol.x === -92 && pol.z === -3.1 && !pol.chasing, 'viatura M3 nasce em (-92,-3.1)');
+    let maxX = pol.x;
+    for (let i = 0; i < 800; i++) {
+      pol.update(0.05, { px: 0, pz: -13, wanted: 0, inCar: false, indoor: false });
+      if (pol.x > maxX) maxX = pol.x;
+      if (Math.abs(pol.x) > 146.001 || Math.abs(pol.z) > 10.7) { ok(false, 'viatura saiu dos limites da avenida'); break; }
+    }
+    ok(maxX > 100, 'patrulha estendida percorre a avenida até o leste (maxX=' + maxX.toFixed(1) + ')');
+    // perseguição a pé
+    const pxNear = pol.x + 20, pzNear = pol.z;
+    pol.update(0.05, { px: pxNear, pz: pzNear, wanted: 2, inCar: false, indoor: false });
+    ok(pol.chasing && pol.sirenOn && pState.starts.join(',') === '2', 'inicia perseguição com wanted 2, sirene e onChaseStart(2)');
+    const dist0 = Math.hypot(pxNear - pol.x, pzNear - pol.z);
+    for (let i = 0; i < 20; i++) pol.update(0.05, { px: pxNear, pz: pzNear, wanted: 2, inCar: false, indoor: false });
+    ok(Math.hypot(pxNear - pol.x, pzNear - pol.z) < dist0 - 0.5, 'viatura encurta a distância perseguindo (antecipação do alvo)');
+    // entrar no apartamento cancela
+    const rIndoor = pol.update(0.05, { px: pol.x + 5, pz: pol.z, wanted: 2, inCar: false, indoor: true });
+    ok(rIndoor === false && !pol.chasing && !pol.sirenOn, 'entrar no apartamento cancela a perseguição');
+    // perseguição a pé: raio 2,4
+    const xNear3 = pol.x + 3.0, zNear3 = pol.z;
+    ok(pol.update(0.05, { px: xNear3, pz: zNear3, wanted: 2, inCar: false, indoor: false }) === false && pol.chasing, 'a pé, a 3 m ainda não captura (raio 2,4 m)');
+    // no carro: raio 3,4 captura
+    ok(pol.update(0.05, { px: pol.x + 3.0, pz: pol.z, wanted: 2, inCar: true, indoor: false }) === true, 'dentro do carro, a 3 m é capturado (raio 3,4 m)');
+    ok(pState.catches === 1 && pol.x === -92 && pol.z === -3.1 && pol.cooldown === 5, 'captura chama onCatch, volta ao início e ativa cooldown 5 s');
+    pol.update(0.05, { px: pol.x + 10, pz: pol.z, wanted: 2, inCar: false, indoor: false });
+    ok(!pol.chasing && pol.cooldown > 4.9, 'cooldown impede nova perseguição imediata');
+    for (let i = 0; i < 120; i++) pol.update(0.05, { px: 500, pz: 0, wanted: 2, inCar: false, indoor: false });
+    ok(pol.cooldown === 0, 'cooldown zera após ~5 s');
+    const startsBefore = pState.starts.length;
+    pol.update(0.05, { px: pol.x + 10, pz: pol.z, wanted: 2, inCar: false, indoor: false });
+    ok(pol.chasing && pState.starts.length === startsBefore + 1, 'volta a perseguir depois do cooldown');
+    // giroflex de 3 fases
+    pol.chasing = true;
+    const red = mats.sirenRed.emissiveColor, blue = mats.sirenBlue.emissiveColor;
+    pol.blink = 0.05; pol._setLights(true);
+    ok(near(red.r, 1.0) && near(blue.r, 0.05), 'giroflex fase 1 (0,05 s): vermelho forte (1,0) e azul fraco (0,05)');
+    pol.blink = 0.16; pol._setLights(true);
+    ok(near(red.r, 0.38) && near(blue.r, 0.12), 'giroflex fase 2 (0,16 s): vermelho 0,38 e azul 0,12');
+    pol.blink = 0.28; pol._setLights(true);
+    ok(near(red.r, 0.62) && near(blue.r, 0.32), 'giroflex fase 3 (0,28 s): vermelho 0,62 e azul 0,32');
+    pol.chasing = false; pol._setLights(false);
+    ok(near(red.r, 0.35) && near(red.g, 0.03) && near(red.b, 0.03) && near(blue.r, 0.03) && near(blue.g, 0.08) && near(blue.b, 0.35), 'giroflex apagado usa tons discretos');
+    pol.setEnabled(false);
+    ok(pol.update(0.05, { px: pol.x + 1.5, pz: pol.z, wanted: 5, inCar: true, indoor: false }) === false && !pol.root.isEnabled(), 'viatura desabilitada não persegue nem captura');
+    pol.setEnabled(true);
+    pol.resetPatrol();
+    ok(pol.root.isEnabled() && pol.x === -92 && pol.z === -3.1 && !pol.chasing && !pol.sirenOn, 'resetPatrol restaura a viatura');
+  } catch (e) { ok(false, 'M3 veículo/jogador/polícia: ' + errMsg(e)); }
+
+  section('M3 — app Fornecedores: catálogo, pedidos e evento');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    const sSup = new GameState();
+    const spySup = makeAudioSpy();
+    const toastsSup = [];
+    const ctxSup = { state: sSup, audio: spySup, actions: { toast: (text, opts) => toastsSup.push({ text, opts }) } };
+    const hSup = document.createElement('div');
+    const appSup = APPS.suppliers.create(hSup, ctxSup);
+    ok(!!hSup.querySelector('.app-title') && hSup.querySelector('.app-title').textContent === 'FORNECEDORES', 'app Fornecedores desenha o título');
+    ok(hSup.querySelectorAll('.sup-card').length === 3, 'catálogo lista 3 fornecedores');
+    ok(hSup.textContent.includes('SALDO: R$ 1.240') && hSup.textContent.includes('pedidos em rota: 0/3'), 'saldo e pedidos em rota aparecem no topo');
+    hSup.querySelector('button[data-supplier="sul"]').click();
+    ok(sSup.data.player.money === 1120 && sSup.pendingSupplierOrders().length === 1 && sSup.data.heat === 2, 'pedir lote Sul pelo app: -R$ 120, 1 pedido em rota, calor +2');
+    ok(spySup.count('orderNew') === 1 && toastsSup.some(t => t.text === 'Lote de Lotes do Sul a caminho: chega em 25 min de jogo.' && t.opts && t.opts.title === 'FORNECEDORES'), 'toast e som de novo pedido');
+    ok(!!hSup.querySelector('.app-sub.ok') && hSup.querySelector('.app-sub.ok').textContent === 'Lote de Lotes do Sul a caminho: chega em 25 min de jogo.', 'mensagem de confirmação exibida');
+    ok(hSup.textContent.includes('1 de 3') && hSup.textContent.includes('chega em 25 min de jogo'), 'painel mostra 1 de 3 e prazo do lote');
+    // evento Feira de fornecedores: desconto de 18% e rótulo de oferta
+    sSup.data.market.eventId = 'promo_fornecedor';
+    sSup.data.market.eventUntil = sSup.data.time.minutes + 10;
+    appSup.update();
+    ok(!!hSup.querySelector('.app-banner') && hSup.querySelector('.app-banner').textContent.includes('Feira de fornecedores'), 'banner do evento de fornecedores');
+    ok(hSup.querySelector('[data-supplier="sul"] .price').textContent === 'R$ 98' && hSup.querySelector('button[data-supplier="sul"]').textContent === 'PEDIR LOTE (OFERTA)', 'Sul com oferta: R$ 98 e botão PEDIR LOTE (OFERTA)');
+    hSup.querySelector('button[data-supplier="norte"]').click();
+    ok(sSup.data.player.money === 964 && sSup.pendingSupplierOrders().length === 2, 'Norte com desconto: R$ 156 e 2 pedidos em rota');
+    hSup.querySelector('button[data-supplier="express"]').click();
+    ok(sSup.data.player.money === 751 && sSup.pendingSupplierOrders().length === 3 && sSup.data.heat === 12 && sSup.data.fedRisk === 1, 'Express com desconto: R$ 213, 3 pedidos, calor 12 e risco federal 1');
+    ok(hSup.querySelectorAll('.sup-card button').every(b => b.disabled) && hSup.textContent.includes('3 de 3'), 'com 3 pedidos em rota todos os botões ficam desabilitados');
+    ok(spySup.count('orderNew') === 3 && spySup.count('error') === 0, 'três pedidos tocam orderNew sem erro');
+    appSup.destroy();
+    // sem saldo: tudo desabilitado
+    const sZero = new GameState(); sZero.data.player.money = 0;
+    const hZero = document.createElement('div');
+    const appZero = APPS.suppliers.create(hZero, { state: sZero, audio: makeAudioSpy(), actions: { toast: () => {} } });
+    ok(hZero.querySelectorAll('.sup-card').length === 3 && hZero.querySelectorAll('.sup-card button').every(b => b.disabled), 'sem saldo todos os fornecedores ficam desabilitados');
+    appZero.destroy();
+  } catch (e) { ok(false, 'app Fornecedores: ' + errMsg(e)); }
+
+  section('M3 — app Minha Loja: fotos, anúncios, pedidos e despacho');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    const realRandom = Math.random;
+    try {
+      Math.random = () => 0;
+      const s = mkM3Seller();
+      const spy = makeAudioSpy();
+      const toasts = [];
+      const ctx = { state: s, audio: spy, actions: { toast: (text, opts) => toasts.push({ text, opts }) } };
+      const host = document.createElement('div');
+      const app = APPS.store.create(host, ctx);
+      ok(host.querySelector('.app-title').textContent === 'MINHA LOJA', 'app Minha Loja desenha o título');
+      ok(host.textContent.includes('PACOTES EM ESTOQUE: 12 · luvas: sim · câmeras de rota: 6 ligada(s)'), 'linha de estoque, luvas e câmeras');
+      ok(host.textContent.includes('Você ainda não tem anúncios.') && host.textContent.includes('Nenhuma foto ainda'), 'estado vazio de anúncios e fotos');
+      const photoBtn = findBtn(host, 'TIRAR FOTO');
+      ok(!!photoBtn && !photoBtn.disabled, 'botão TIRAR FOTO habilitado com câmera e pacotes');
+      photoBtn.click();
+      ok(s.data.photos.length === 1 && s.data.photos[0].label === 'Pacote selado' && s.data.photos[0].quality === 68, 'foto criada pelo app: Pacote selado, qualidade 68%');
+      ok(toasts.some(t => t.text === 'Foto "Pacote selado" salva (qualidade 68%).' && t.opts && t.opts.title === 'MINHA LOJA'), 'toast de foto salva');
+      ok(spy.count('confirm') === 1 && host.querySelectorAll('.photo-card').length === 1, 'som confirm e foto no catálogo');
+      // publicar primeiro anúncio
+      const title1 = host.querySelector('input[data-field="title"]');
+      const price1 = host.querySelector('input[data-field="price"]');
+      const packs1 = host.querySelector('select[data-field="packs"]');
+      const photo1 = host.querySelector('select[data-field="photo"]');
+      ok(!!title1 && !!price1 && !!packs1 && !!photo1 && photo1.value === s.data.photos[0].id, 'formulário de anúncio presente e foto disponível selecionada');
+      title1.value = 'Lote da quebrada'; price1.value = '55'; packs1.value = '2';
+      const pub1 = findBtn(host, 'PUBLICAR ANÚNCIO');
+      ok(!!pub1 && !pub1.disabled, 'botão PUBLICAR ANÚNCIO habilitado com foto');
+      pub1.click();
+      ok(s.data.store.listings.length === 1 && s.data.store.listings[0].title === 'Lote da quebrada' && s.data.store.listings[0].price === 55 && s.data.store.listings[0].packs === 2, 'anúncio 1 criado (título, preço 55, 2 pacotes)');
+      ok(toasts.some(t => t.text === 'Anúncio publicado: "Lote da quebrada" por R$ 55 (2 pacote(s)).'), 'toast de anúncio publicado');
+      const card1 = host.querySelector('.store-listing');
+      ok(!!card1 && card1.textContent.includes('Lote da quebrada') && card1.textContent.includes('ATIVO') && card1.textContent.includes('2 pacote(s) por pedido') && card1.textContent.includes('foto "Pacote selado" (68%)'), 'cartão do anúncio mostra dados e status ATIVO');
+      ok(findBtn(host, 'PUBLICAR ANÚNCIO').disabled === true && host.textContent.includes('Tire uma foto nova (e não usada em outro anúncio) para publicar.'), 'sem foto livre o botão de publicar desabilita e explica');
+      // segunda foto + segundo anúncio
+      findBtn(host, 'TIRAR FOTO').click();
+      ok(s.data.photos.length === 2 && s.data.photos[0].label === 'Lote dourado' && toasts.some(t => t.text === 'Foto "Lote dourado" salva (qualidade 68%).'), 'segunda foto usa o próximo rótulo do catálogo');
+      const title2 = host.querySelector('input[data-field="title"]');
+      host.querySelector('input[data-field="price"]').value = '30';
+      host.querySelector('select[data-field="packs"]').value = '1';
+      title2.value = 'Segundo lote';
+      ok(host.querySelector('select[data-field="photo"]').value === s.data.photos[0].id, 'foto nova vem selecionada');
+      findBtn(host, 'PUBLICAR ANÚNCIO').click();
+      ok(s.data.store.listings.length === 2 && host.querySelectorAll('.store-listing').length === 2, 'segundo anúncio publicado');
+      ok(toasts.some(t => t.text === 'Anúncio publicado: "Segundo lote" por R$ 30 (1 pacote(s)).'), 'toast do segundo anúncio');
+      // pausar / ativar / remover o segundo
+      let c2 = host.querySelectorAll('.store-listing').find(c => c.textContent.includes('Segundo lote'));
+      ok(!!c2 && c2.textContent.includes('ATIVO'), 'segundo anúncio começa ATIVO');
+      findBtn(c2, 'PAUSAR').click();
+      c2 = host.querySelectorAll('.store-listing').find(c => c.textContent.includes('Segundo lote'));
+      ok(s.data.store.listings[1].active === false && c2.textContent.includes('PAUSADO') && !!findBtn(c2, 'ATIVAR'), 'PAUSAR desativa o anúncio e mostra PAUSADO/ATIVAR');
+      findBtn(c2, 'ATIVAR').click();
+      c2 = host.querySelectorAll('.store-listing').find(c => c.textContent.includes('Segundo lote'));
+      ok(s.data.store.listings[1].active === true && c2.textContent.includes('ATIVO') && !!findBtn(c2, 'PAUSAR'), 'ATIVAR reativa o anúncio');
+      findBtn(c2, 'REMOVER').click();
+      ok(s.data.store.listings.length === 1 && s.data.photos.find(p => p.label === 'Lote dourado').listingId === null && toasts.some(t => t.text === 'Anúncio removido.'), 'REMOVER apaga o anúncio sem pedidos e libera a foto');
+      ok(host.querySelectorAll('.store-listing').length === 1 && spy.count('uiClick') >= 3, 'lista atualizada com 1 anúncio e sons de clique');
+      // pedido do primeiro anúncio
+      const ls1 = s.data.store.listings[0];
+      const ord = s.spawnBuyerOrder(ls1.id, s.data.time.minutes);
+      ok(!!ord && ord.id === 'so_1' && ord.unitPrice === 56 && ord.total === 112 && ord.packs === 2 && ord.buyer === 'Rafa da oficina', 'pedido gerado: 2 pacotes × R$ 56 = R$ 112, Rafa da oficina');
+      app.update();
+      let oc = host.querySelector('[data-order="so_1"]');
+      ok(!!oc && oc.textContent.includes('Rafa da oficina · Lote da quebrada') && oc.textContent.includes('R$ 112') && oc.textContent.includes('2 pacote(s) · expira em 70 min de jogo'), 'cartão do pedido aberto mostra comprador, total e expiração');
+      // prévia arriscada com câmeras ligadas
+      findBtn(oc, 'CONFERIR ENVIO').click();
+      let pv = host.querySelector('.ship-preview');
+      ok(!!pv && host.querySelectorAll('.ship-preview').length === 1, 'CONFERIR ENVIO abre a prévia do despacho');
+      ok(!!host.querySelector('.ship-risk.danger') && host.querySelector('.ship-risk.danger').textContent === 'RISCO 9% · DESPACHO ARRISCADO', 'câmeras ligadas: risco 9% e DESPACHO ARRISCADO');
+      ok(pv.querySelectorAll('.ship-row').length === 1 && pv.textContent.includes('Câmeras de rota ativas') && pv.textContent.includes('+9'), 'fator de risco câmeras com peso +9');
+      ok(pv.querySelector('.price').textContent === 'R$ 96' && pv.textContent.includes('Pedido R$ 112 − taxa dos Correios R$ 16 · 2 pacote(s)'), 'prévia mostra líquido R$ 96, taxa R$ 16 e total R$ 112');
+      ok(pv.textContent.includes('Calor +5 · risco federal +4 · luvas: em uso · câmeras: ligadas'), 'prévia mostra calor +5, federal +4, luvas e câmeras ligadas');
+      // desligar as 6 câmeras de rota -> prévia segura
+      for (const cam of m3.CAMERAS) ok(s.disableCamera(cam.id).ok, 'câmera ' + cam.id + ' desligada');
+      app.update();
+      pv = host.querySelector('.ship-preview');
+      ok(!!pv && !!host.querySelector('.ship-risk.safe') && host.querySelector('.ship-risk.safe').textContent === 'RISCO 0% · DESPACHO SEGURO', 'com câmeras desligadas: risco 0% e DESPACHO SEGURO');
+      ok(pv.querySelectorAll('.ship-row').length === 1 && pv.textContent.includes('Nenhum fator de risco ativo') && pv.querySelector('.price').textContent === 'R$ 96', 'prévia segura lista nenhum fator e mantém R$ 96');
+      ok(pv.textContent.includes('Calor +0 · risco federal +0') && pv.textContent.includes('câmeras: todas desligadas'), 'prévia segura zera calor/federal e indica câmeras desligadas');
+      // confirmar envio
+      findBtn(pv, 'CONFIRMAR ENVIO').click();
+      ok(s.data.player.money === 1336 && s.data.stock.pacotes === 10, 'despacho credita R$ 96 (1336) e baixa 2 pacotes (10)');
+      const sh = s.data.shipping.history[0];
+      ok(!!sh && sh.buyer === 'Rafa da oficina' && sh.title === 'Lote da quebrada' && sh.payout === 96 && sh.risk === 0 && sh.safe === true && sh.fee === 16, 'histórico registra envio seguro de R$ 96');
+      ok(toasts.some(t => t.text === 'Pedido despachado para Rafa da oficina: +R$ 96 (risco 0%).' && t.opts && t.opts.title === 'CORREIOS'), 'toast do despacho nos Correios');
+      ok(spy.count('cash') === 1 && spy.count('packDone') === 1, 'sons de caixa e pacote despachado');
+      ok(!host.querySelector('[data-order="so_1"]') && host.textContent.includes('Nenhum pedido aberto'), 'pedido some dos abertos depois do despacho');
+      ok(host.textContent.includes('Rafa da oficina · Lote da quebrada') && host.textContent.includes('risco 0% · seguro'), 'histórico na tela mostra envio seguro');
+      ok(s.data.store.sales === 1 && s.data.store.revenue === 96 && s.data.store.listings[0].sales === 1, 'venda e receita atualizadas');
+      app.destroy();
+      // anúncio com pedido aberto não pode ser removido
+      const s2 = mkM3Seller();
+      const host2 = document.createElement('div');
+      const ctx2 = { state: s2, audio: makeAudioSpy(), actions: { toast: () => {} } };
+      const app2 = APPS.store.create(host2, ctx2);
+      findBtn(host2, 'TIRAR FOTO').click();
+      host2.querySelector('input[data-field="title"]').value = 'Lote preso';
+      findBtn(host2, 'PUBLICAR ANÚNCIO').click();
+      const o2 = s2.spawnBuyerOrder(s2.data.store.listings[0].id, s2.data.time.minutes);
+      app2.update();
+      findBtn(host2.querySelector('.store-listing'), 'REMOVER').click();
+      ok(s2.data.store.listings.length === 1 && !!o2 && s2.openStoreOrders().length === 1, 'anúncio com pedido aberto continua na lista');
+      app2.destroy();
+    } finally { Math.random = realRandom; }
+  } catch (e) { ok(false, 'app Minha Loja: ' + errMsg(e)); }
+
+  section('M3 — app Central de Câmeras: VPN, desligar e recarga');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    const s = new GameState();
+    const spy = makeAudioSpy();
+    const toasts = [];
+    const ctx = { state: s, audio: spy, actions: { toast: (text, opts) => toasts.push({ text, opts }) } };
+    const host = document.createElement('div');
+    const app = APPS.cameras.create(host, ctx);
+    const bal = () => host.querySelectorAll('.app-sub')[1].textContent;
+    const camCard = id => host.querySelectorAll('.cam-card').find(c => c.dataset.camera === id);
+    const camBtn = id => host.querySelector('button[data-camera="' + id + '"]');
+    ok(host.querySelector('.app-title').textContent === 'CENTRAL DE CÂMERAS', 'app Central de Câmeras desenha o título');
+    ok(bal() === 'VPN: 0 nó(s) · câmeras: 6 ligada(s) · 0 desligada(s) · duração 120 min de jogo', 'linha de saldo inicial: 0 nós, 6 ligadas, 120 min');
+    ok(!!host.querySelector('.hack-warn') && /VPN necessária/.test(host.querySelector('.hack-warn').textContent), 'sem VPN mostra aviso VPN necessária');
+    ok(host.querySelectorAll('.cam-card').length === 6, '6 cartões de câmera de rota');
+    ok(camBtn('cam_01').textContent === 'DESLIGAR (120 min)' && camBtn('cam_01').disabled === true, 'sem VPN botão DESLIGAR fica desabilitado');
+    // com VPN e pacotes
+    s.data.vpn.owned.push('vpn_edge');
+    s.data.stock.pacotes = 2;
+    app.update();
+    ok(!host.querySelector('.hack-warn'), 'com VPN o aviso some');
+    ok(!!host.querySelector('.app-sub.warn') && host.querySelector('.app-sub.warn').textContent === 'Você carrega pacotes e ainda há câmeras ligadas na rota.', 'aviso de pacotes com câmeras ligadas');
+    ok(camBtn('cam_01').disabled === false, 'com VPN o botão DESLIGAR habilita');
+    ok(camCard('cam_01').textContent.includes('LIGADA · monitorando a rota') && camCard('cam_01').textContent.includes('Quadra 4 · x -12 · z -7.6'), 'cartão ligado mostra status e posição');
+    camBtn('cam_01').click();
+    ok(s.isCameraOff('cam_01') && s.data.fedRisk === 1 && camCard('cam_01').classList.contains('off'), 'desligar cam_01: fica desligada e soma risco federal +1');
+    ok(camCard('cam_01').textContent.includes('DESLIGADA · volta em 120 min de jogo'), 'cartão desligado mostra 120 min restantes');
+    ok(camBtn('cam_01').textContent === 'JÁ DESLIGADA' && camBtn('cam_01').disabled === true, 'botão vira JÁ DESLIGADA e desabilita');
+    ok(toasts.some(t => t.text === 'Câmera 01 · Apto 04 desligada por 120 min de jogo.' && t.opts && t.opts.title === 'CÂMERAS'), 'toast de câmera desligada');
+    ok(spy.count('confirm') === 1 && bal() === 'VPN: 1 nó(s) · câmeras: 5 ligada(s) · 1 desligada(s) · duração 120 min de jogo', 'saldo atualiza para 5 ligadas / 1 desligada');
+    s.data.time.minutes += 30;
+    app.update();
+    ok(camCard('cam_01').textContent.includes('DESLIGADA · volta em 90 min de jogo'), 'após 30 min de jogo restam 90 min');
+    for (const id of ['cam_02', 'cam_03', 'cam_04', 'cam_05', 'cam_06']) camBtn(id).click();
+    ok(s.camerasOffCount() === 6 && s.data.fedRisk === 6 && spy.count('confirm') === 6, 'desligar as outras 5 câmeras soma risco e toca confirm');
+    ok(bal() === 'VPN: 1 nó(s) · câmeras: 0 ligada(s) · 6 desligada(s) · duração 120 min de jogo', 'saldo final: 0 ligadas / 6 desligadas');
+    ok(!host.querySelector('.app-sub.warn') && !host.querySelector('.hack-warn'), 'aviso de pacotes some e não há aviso de VPN');
+    ok(host.querySelectorAll('.cam-card.off').length === 6 && host.querySelectorAll('.cam-card button').every(b => b.disabled && b.textContent === 'JÁ DESLIGADA'), 'todas as câmeras desligadas e botões JÁ DESLIGADA');
+    ok(toasts.some(t => t.text === 'Câmera 04 · Oficina desligada por 120 min de jogo.'), 'toast da câmera 04 · Oficina');
+    app.destroy();
+  } catch (e) { ok(false, 'app Central de Câmeras: ' + errMsg(e)); }
+
+  section('M3 — navegador: Mercado Bairro (loja)');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    const mkCtx = (state) => {
+      const spy = makeAudioSpy(), toasts = [];
+      return { ctx: { state, audio: spy, actions: { toast: (text, opts) => toasts.push({ text, opts }) } }, spy, toasts };
+    };
+    // vitrine vazia (jogador sem anúncios)
+    {
+      const { ctx } = mkCtx(new GameState());
+      const host = document.createElement('div');
+      const app = APPS.browser.create(host, ctx, { options: { tab: 'loja' } });
+      ok(!!host.querySelector('.site-page.site-loja'), 'aba loja desenha o site Mercado Bairro');
+      ok(host.textContent.includes('MERCADO BAIRRO') && host.textContent.includes('VITRINE DA VIZINHANÇA') && host.textContent.includes('12 anúncios de outros vendedores'), 'vitrine da vizinhança com 12 anúncios');
+      const cards = host.querySelectorAll('.loja-card');
+      ok(cards.length === 12 && cards[0].textContent.includes('Íris Atacado'), '12 cartões de vendedores NPC, melhor avaliado primeiro');
+      ok(host.querySelectorAll('.loja-card.mine').length === 0 && host.textContent.includes('Você ainda não tem anúncios ativos'), 'sem anúncios próprios a vitrine mostra estado vazio');
+      ok(host.textContent.includes('Nenhum pedido aberto agora.') && !!host.querySelector('.site-fake') && host.querySelector('.site-fake').textContent.includes('site fictício'), 'sem pedidos abertos e rodapé de site fictício');
+      const tabs = host.querySelectorAll('.tab-strip button').map(b => b.textContent);
+      ok(tabs.includes('MERCADO BAIRRO') && tabs.includes('BANCO ATLAS') && tabs.length === 7, 'abas incluem MERCADO BAIRRO e BANCO ATLAS (7 abas)');
+      app.destroy();
+    }
+    // vitrine com evento, anúncio próprio e pedido
+    {
+      const s = new GameState();
+      s.data.market.eventId = 'festa_rua9'; s.data.market.eventUntil = 1400;
+      s.data.photos.push({ id: 'ph_t', label: 'Pacote selado', quality: 70, at: '21:30', atMin: 1290, listingId: null });
+      const ls = s.createListing({ title: 'Lote teste', price: 40, packs: 1, photoId: 'ph_t' });
+      ok(ls.ok, 'anúncio de teste criado');
+      const ord = s.spawnBuyerOrder(ls.listing.id, 1290);
+      ok(!!ord && ord.unitPrice === 44 && ord.total === 44 && ord.buyer === 'Rafa da oficina' && ord.expiresAt === 1360, 'pedido com evento: R$ 44 (40 × 1,08 × 1,025), expira em 70 min');
+      const { ctx } = mkCtx(s);
+      const host = document.createElement('div');
+      const app = APPS.browser.create(host, ctx, { options: { tab: 'loja' } });
+      ok(!!host.querySelector('.loja-banner') && host.querySelector('.loja-banner').textContent.includes('EVENTO · Festa na Rua 9'), 'banner do evento Festa na Rua 9');
+      ok(host.querySelectorAll('.loja-card').length === 13 && host.querySelectorAll('.loja-card.mine').length === 1, '12 NPC + 1 anúncio próprio');
+      ok(host.querySelector('.loja-card.mine').textContent.includes('Lote teste') && host.textContent.includes('1 anúncio(s) ativo(s)'), 'minha vitrine lista o anúncio ativo');
+      const proc = host.querySelector('.proc');
+      ok(!!proc && proc.textContent.includes('Rafa da oficina') && proc.textContent.includes('R$ 44') && host.textContent.includes('1 aguardando despacho'), 'pedido aberto aparece com comprador e total');
+      ok(!!proc && proc.textContent.includes('1 pct · R$ 44 · expira em 70 min'), 'linha do pedido mostra pacotes, total e expiração');
+      app.destroy();
+    }
+  } catch (e) { ok(false, 'Mercado Bairro (loja): ' + errMsg(e)); }
+
+  section('M3 — navegador: Banco Atlas (expurgo de registros)');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    const mkCtx = (state) => {
+      const spy = makeAudioSpy(), toasts = [];
+      return { ctx: { state, audio: spy, actions: { toast: (text, opts) => toasts.push({ text, opts }) } }, spy, toasts };
+    };
+    const realRandom = Math.random;
+    try {
+      Math.random = () => 0;
+      // ----- estado limpo: sem VPN, sem registros -----
+      {
+        const { ctx } = mkCtx(new GameState());
+        const host = document.createElement('div');
+        const app = APPS.browser.create(host, ctx, { options: { tab: 'atlas' } });
+        ok(!!host.querySelector('.site-page.site-atlas'), 'aba atlas desenha o site Banco Atlas');
+        ok(host.textContent.includes('BANCO ATLAS') && host.textContent.includes('site fictício'), 'marca e aviso de site fictício');
+        const hero = host.querySelector('.atlas-hero');
+        ok(!!hero && hero.textContent.includes('estágio 0/4') && hero.textContent.includes('0 de 0') && hero.textContent.includes('0%'), 'hero inicial: estágio 0/4, 0 de 0 registros, risco 0%');
+        ok(host.querySelectorAll('.atlas-factor').length === 7 && host.querySelectorAll('.atlas-factor.on').length === 0, '7 fatores de risco, nenhum ativo');
+        ok(host.textContent.includes('Nenhum registro de nome ou rosto'), 'sem registros no banco');
+        ok(!!host.querySelector('.hack-warn') && /VPN necessária/.test(host.querySelector('.hack-warn').textContent), 'expurgo sem VPN mostra aviso');
+        ok(findBtn(host, 'INICIAR EXPURGO (14 s)').disabled === true, 'sem VPN botão de expurgo desabilitado');
+        findBtn(host, 'ABRIR NÓS · MERCADO').click();
+        ok(!!host.querySelector('.market-head'), 'botão leva ao mercado NÓS');
+        app.destroy();
+      }
+      // ----- sucesso: registros apagados -----
+      {
+        const s = new GameState();
+        s.data.vpn.owned.push('vpn_edge');
+        s.addHeat(30);
+        const caught = s.caughtByPolice();
+        s.addFedRisk(33);
+        ok(caught.caught === true && s.data.records.length === 1 && s.activeRecords().length === 1 && s.data.fedRisk === 40, 'estado preparado: 1 registro, risco federal 40');
+        const { ctx, spy, toasts } = mkCtx(s);
+        const host = document.createElement('div');
+        const app = APPS.browser.create(host, ctx, { options: { tab: 'atlas' } });
+        const rec = host.querySelector('.atlas-rec.active');
+        ok(!!rec && rec.textContent.includes('Registro #1 · abordagem · nível 2') && rec.textContent.includes('ATIVO') && rec.textContent.includes('multa R$ 220'), 'registro ativo listado com nível e multa');
+        const hero = host.querySelector('.atlas-hero');
+        ok(hero.textContent.includes('40%') && hero.textContent.includes('INVESTIGADO · estágio 2/4') && hero.textContent.includes('1 de 1'), 'hero: risco 40%, INVESTIGADO estágio 2/4, 1 de 1');
+        ok(host.querySelectorAll('.atlas-factor.on').length === 1, '1 fator de risco ativo (registros)');
+        findBtn(host, 'INICIAR EXPURGO (14 s)').click();
+        ok(app._isBreaching() === true && pending.size === 1, 'expurgo inicia com timer');
+        const br = app._breach();
+        ok(!!br && br.steps === 3 && br.zoneStart === 0.12 && br.zoneWidth === 0.24 && br.time === 14, 'expurgo com 1 nó VPN: 3 passos, faixa 12%..36%, 14 s');
+        ok(host.querySelector('[data-breach-marker]').style.left === '0.0%' && host.querySelector('[data-breach-zone]').style.left === '12.0%' && host.querySelector('[data-breach-zone]').style.width === '24.0%', 'marcador e faixa desenhados no início');
+        ok(host.querySelector('[data-breach-time]').textContent === '14.0 s' && host.querySelector('[data-breach-steps]').textContent === '0/3', 'tempo e passos exibidos');
+        for (let i = 0; i < 5; i++) tick30();
+        ok(app._isBreaching() === true && near(app._breach().pos, 0.135, 1e-9) && host.querySelector('[data-breach-marker]').style.left === '13.5%', 'após 5 ticks o marcador anda 13,5%');
+        for (let i = 0; i < 3; i++) host.querySelector('.hack-pulse').click();
+        ok(app._isBreaching() === false && pending.size === 0, '3 pulsos certeiros encerram o expurgo e limpam o timer');
+        ok(spy.count('attackPulse') === 3 && spy.count('attackHit') === 3 && spy.count('attackWin') === 1 && spy.count('attackFail') === 0, 'sons: 3 pulsos, 3 acertos, 1 vitória');
+        ok(s.activeRecords().length === 0 && s.data.records[0].erased === true && s.data.stats.bankErases === 1 && s.flag('bankErased'), 'registro apagado, estatística e flag marcadas');
+        ok(s.data.heat === 0 && s.data.fedRisk === 10 && s.data.bank.attempts === 1 && s.data.bank.lastAt === 1290, 'expurgo: calor 8→0 (−8), federal 40→10, tentativa registrada em 1290');
+        ok(!!host.querySelector('.atlas-rec.erased') && host.querySelector('.atlas-rec.erased').textContent.includes('APAGADO') && !host.querySelector('.atlas-rec.active'), 'registro aparece como APAGADO');
+        const res = host.querySelector('.hack-result.ok');
+        ok(!!res && res.textContent === 'Expurgo concluído: 1 registro(s) apagado(s) · calor −8 · risco federal 10%.', 'resultado de sucesso exibido');
+        ok(toasts.some(t => t.text === 'Registros apagados do banco fictício: 1 · calor −8 · risco federal 10%.' && t.opts && t.opts.title === 'BANCO ATLAS'), 'toast de registros apagados');
+        ok(host.querySelectorAll('.atlas-factor.on').length === 0 && host.querySelector('.atlas-hero').textContent.includes('10%'), 'risco cai para 10% e nenhum fator ativo');
+        ok(!!host.querySelector('.hack-warn') && host.querySelector('.hack-warn').textContent === 'Rastreio esfriando: aguarde 10 min de jogo para uma nova tentativa.', 'aviso de rastreio esfriando por 10 min');
+        ok(findBtn(host, 'INICIAR EXPURGO (14 s)').disabled === true, 'expurgo bloqueado durante o cooldown');
+        s.data.time.minutes += 10;
+        app.update();
+        ok(!host.querySelector('.hack-warn') && host.textContent.includes('Não há registros ativos para apagar.'), 'após 10 min o aviso some e informa que não há registros');
+        ok(findBtn(host, 'INICIAR EXPURGO (14 s)').disabled === true, 'sem registros o botão continua desabilitado');
+        app.destroy();
+      }
+      // ----- falha por tempo esgotado -----
+      {
+        const s = new GameState();
+        s.data.vpn.owned.push('vpn_edge');
+        s.addHeat(30);
+        s.caughtByPolice();
+        const { ctx, spy, toasts } = mkCtx(s);
+        const host = document.createElement('div');
+        const app = APPS.browser.create(host, ctx, { options: { tab: 'atlas' } });
+        ok(s.data.fedRisk === 7 && s.data.heat === 8 && s.activeRecords().length === 1, 'estado de falha: federal 7, calor 8, 1 registro');
+        findBtn(host, 'INICIAR EXPURGO (14 s)').click();
+        ok(app._isBreaching() === true && pending.size === 1, 'expurgo de falha inicia');
+        for (let i = 0; i < 10; i++) host.querySelector('.hack-pulse').click();
+        ok(app._isBreaching() === false && pending.size === 0, '10 pulsos fora da faixa encerram por tempo esgotado');
+        ok(spy.count('attackPulse') === 10 && spy.count('attackMiss') === 10 && spy.count('attackHit') === 0 && spy.count('attackFail') === 1, 'sons: 10 pulsos, 10 erros, 1 falha, nenhum acerto');
+        ok(s.data.stats.bankFails === 1 && s.data.bank.attempts === 1 && s.activeRecords().length === 1, 'falha conta tentativa e mantém o registro ativo');
+        ok(s.data.fedRisk === 21 && s.data.heat === 16, 'falha soma +14 federal (21) e +8 calor (16)');
+        const res = host.querySelector('.hack-result.bad');
+        ok(!!res && res.textContent === 'Expurgo falhou (tempo esgotado (14 s)) · risco federal 21% · calor +8.', 'resultado de falha exibido');
+        ok(toasts.some(t => /Expurgo falhou/.test(t.text) && /Risco federal subiu para 21%/.test(t.text) && t.opts && t.opts.title === 'BANCO ATLAS'), 'toast de falha avisa risco federal 21%');
+        const on = host.querySelectorAll('.atlas-factor.on');
+        ok(on.length === 2 && on.some(f => f.textContent.includes('Invadir o banco e falhar')) && on.some(f => f.textContent.includes('Nome ou rosto no registro do banco')), 'fatores ativos: registro e falha no banco');
+        ok(!!host.querySelector('.hack-warn') && host.querySelector('.hack-warn').textContent === 'Rastreio esfriando: aguarde 10 min de jogo para uma nova tentativa.' && findBtn(host, 'INICIAR EXPURGO (14 s)').disabled === true, 'cooldown de 10 min bloqueia nova tentativa');
+        app.destroy();
+      }
+      // ----- cancelar e destruir -----
+      {
+        const s = new GameState();
+        s.data.vpn.owned.push('vpn_edge');
+        s.addHeat(30);
+        s.caughtByPolice();
+        const { ctx } = mkCtx(s);
+        const host = document.createElement('div');
+        const app = APPS.browser.create(host, ctx, { options: { tab: 'atlas' } });
+        const startBtn0 = findBtn(host, 'INICIAR EXPURGO (14 s)');
+        ok(!!startBtn0 && !startBtn0.disabled, 'com VPN e registro o expurgo está habilitado');
+        startBtn0.click();
+        ok(app._isBreaching() === true && pending.size === 1, 'expurgo inicia para testar cancelamento');
+        findBtn(host, 'CANCELAR EXPURGO').click();
+        ok(app._isBreaching() === false && app._breach() === null && pending.size === 0, 'CANCELAR EXPURGO limpa o timer e o mini-game');
+        ok(s.data.bank.attempts === 0 && s.data.bank.lastAt === -999 && s.activeRecords().length === 1, 'cancelar não conta tentativa nem apaga registro');
+        ok(!host.querySelector('.hack-result') && findBtn(host, 'INICIAR EXPURGO (14 s)').disabled === false, 'após cancelar o botão de iniciar volta a funcionar');
+        findBtn(host, 'INICIAR EXPURGO (14 s)').click();
+        ok(app._isBreaching() === true && pending.size === 1, 'novo expurgo inicia após cancelar');
+        app.destroy();
+        ok(pending.size === 0 && app._isBreaching() === false, 'destroy limpa o timer do expurgo');
+      }
+    } finally { Math.random = realRandom; }
+  } catch (e) { ok(false, 'Banco Atlas: ' + errMsg(e)); }
+  section('M3 — terminal: fornecedores, loja, câmeras, banco, net e status');
+  try {
+    const { Terminal } = await import('../src/ui/terminal.js');
+    const mkTerm = (state) => {
+      const opened = [];
+      const t = new Terminal({ state, actions: { open: (id, opts) => opened.push({ id, opts }) } });
+      const lines = [];
+      t._line = (html, cls) => lines.push({ html: String(html), cls });
+      const txt = (l) => l.html.replace(/<[^>]+>/g, '');
+      return {
+        t, opened, lines,
+        allText: () => lines.map(txt).join('\n'),
+        lastText: () => lines.length ? txt(lines[lines.length - 1]) : ''
+      };
+    };
+    const mt = mkTerm(new GameState());
+    const { t, opened, allText, lastText } = mt;
+    ok(t.exec('help').ok && /fornecedores/.test(allText()) && /cameras/.test(allText()) && /banco/.test(allText()), 'help documenta fornecedores, cameras e banco');
+    ok(t.exec('open fornecedores').ok && opened[opened.length - 1].id === 'suppliers', 'open fornecedores abre Fornecedores');
+    ok(t.exec('open suppliers').ok && opened[opened.length - 1].id === 'suppliers', 'open suppliers abre Fornecedores');
+    ok(t.exec('open loja').ok && opened[opened.length - 1].id === 'store', 'open loja abre Minha Loja');
+    ok(t.exec('open minha_loja').ok && opened[opened.length - 1].id === 'store', 'open minha_loja abre Minha Loja');
+    ok(t.exec('open cameras').ok && opened[opened.length - 1].id === 'cameras', 'open cameras abre Central de Câmeras');
+    ok(t.exec('open câmeras').ok && opened[opened.length - 1].id === 'cameras', 'open câmeras abre Central de Câmeras');
+    ok(t.exec('open central').ok && opened[opened.length - 1].id === 'cameras', 'open central abre Central de Câmeras');
+    ok(t.exec('open banco').ok && opened[opened.length - 1].id === 'browser' && opened[opened.length - 1].opts.tab === 'atlas', 'open banco abre Banco Atlas no navegador');
+    ok(t.exec('open atlas').ok && opened[opened.length - 1].id === 'browser' && opened[opened.length - 1].opts.tab === 'atlas', 'open atlas abre Banco Atlas no navegador');
+    const nOpen = opened.length;
+    ok(!t.exec('open app_nao_existe').ok && opened.length === nOpen, 'open desconhecido falha sem abrir app');
+    ok(t.exec('fornecedores').ok && opened[opened.length - 1].id === 'suppliers', 'comando direto fornecedores');
+    ok(t.exec('loja').ok && opened[opened.length - 1].id === 'store', 'comando direto loja');
+    ok(t.exec('cameras').ok && opened[opened.length - 1].id === 'cameras', 'comando direto cameras');
+    ok(t.exec('banco').ok && opened[opened.length - 1].id === 'browser' && opened[opened.length - 1].opts.tab === 'atlas', 'comando direto banco');
+    const netCases = [
+      ['net loja', 'loja'], ['net bairro', 'loja'], ['net atlas', 'atlas'], ['net banco', 'atlas'],
+      ['net feed', 'feed'], ['net mercado', 'market'], ['net vazio', 'vazio'], ['net corvina', 'corvina'], ['net meridiano', 'meridiano']
+    ];
+    for (const [cmd, tab] of netCases) {
+      const r = t.exec(cmd);
+      const last = opened[opened.length - 1];
+      ok(r.ok && last.id === 'browser' && last.opts && last.opts.tab === tab, cmd + ' abre aba ' + tab);
+    }
+    const nNet = opened.length;
+    const rNetBad = t.exec('net xyz');
+    ok(!rNetBad.ok && opened.length === nNet && lastText() === 'net: use feed, mercado, loja, atlas, vazio, corvina ou meridiano', 'net inválido falha com a lista de abas e não abre nada');
+    // status: estado inicial
+    ok(t.exec('status').ok && lastText() === 'FOME 20% (SACIADO) · FEDERAL 0% · registros: 0 · câmeras: 6/6 ligadas · fornecedores: 0 em rota', 'status inicial mostra fome 20%, federal 0%, 0 registros, 6/6 câmeras e 0 fornecedores');
+    // status: estado alterado (fome, registros, câmeras desligadas, fornecedor em rota)
+    const st = new GameState();
+    st.data.hunger = 5;
+    st.data.vpn.owned.push('vpn_edge');
+    ok(st.disableCamera('cam_01').ok && st.disableCamera('cam_02').ok, 'duas câmeras desligadas para o status');
+    st.addHeat(30);
+    const caughtSt = st.caughtByPolice();
+    st.addFedRisk(38);
+    const supOrd = st.orderFromSupplier('sul');
+    ok(caughtSt.caught && supOrd.ok && st.data.records.length === 1 && st.activeRecords().length === 1 && st.data.fedRisk === 47 && st.camerasOffCount() === 2 && st.pendingSupplierOrders().length === 1, 'estado do status preparado: 1 registro, federal 47, 2 câmeras, 1 pedido');
+    const mt2 = mkTerm(st);
+    ok(mt2.t.exec('status').ok && mt2.lastText() === 'FOME 95% (SEM ENERGIA) · FEDERAL 47% (INVESTIGADO) · registros: 1 · câmeras: 4/6 ligadas · fornecedores: 1 em rota', 'status alterado mostra fome 95%, federal 47% investigado, 1 registro, 4/6 câmeras e 1 fornecedor');
+    ok(mt2.t.exec('vanta').ok && /VANTA OS 1\.0\.0/.test(mt2.allText()), 'vanta imprime VANTA OS 1.0.0');
+  } catch (e) { ok(false, 'terminal M3: ' + errMsg(e)); }
+
+  section('M3 — desktop do VANTA em grupos: 12 ícones, descrições e badges');
+  try {
+    const { Computer } = await import('../src/ui/computer.js');
+    const s = new GameState();
+    const spy = makeAudioSpy();
+    const comp = new Computer({ state: s, audio: spy });
+    const icons = document.querySelectorAll('#vantaIcons .vicon');
+    ok(icons.length === 12, 'desktop M3 tem 12 ícones (' + icons.length + ')');
+    const groups = document.querySelectorAll('#vantaIcons .vgroup');
+    ok(groups.length === 3 && groups.map(g => g.dataset.group).join(',') === 'operacao,rede,sistema', 'desktop tem 3 grupos: operacao, rede, sistema');
+    ok(groups.map(g => g.querySelector('.vgroup-title').textContent).join('|') === 'OPERAÇÃO|REDE|SISTEMA', 'títulos dos grupos: OPERAÇÃO, REDE, SISTEMA');
+    ok(groups.map(g => g.querySelectorAll('.vicon').length).join(',') === '4,2,6', 'ícones por grupo: 4, 2 e 6');
+    ok(icons.every(i => {
+      const g = i.querySelector('.glyph'), n = i.querySelector('.vname'), d = i.querySelector('.vdesc');
+      return !!(g && n && d && g.textContent.trim() && n.textContent.trim() && d.textContent.trim());
+    }), 'todo ícone tem glifo, nome e descrição');
+    const badge = (id) => document.querySelector('#vantaIcons [data-badge="' + id + '"]');
+    ok(['suppliers', 'store', 'cameras'].every(id => !!badge(id) && badge(id).style.display === 'none'), 'badges de fornecedores, loja e câmeras começam escondidos');
+    comp.open();
+    ok(comp.isOpen && comp.windows.has('terminal'), 'computador abre no terminal');
+    const o1 = s.orderFromSupplier('sul');
+    ok(o1.ok && badge('suppliers').textContent === '1' && badge('suppliers').style.display === 'inline-block', 'pedido a fornecedor acende badge 1 de fornecedores');
+    s.data.gear.camera = true; s.data.gear.gloves = true; s.data.stock.pacotes = 6;
+    const ph = s.takePhoto('Foto');
+    const ls = s.createListing({ title: 'Lote', price: 40, packs: 1, photoId: ph.photo.id });
+    const ord = s.spawnBuyerOrder(ls.listing.id, 1290);
+    comp._refreshBadges();
+    ok(ph.ok && ls.ok && !!ord && badge('store').textContent === '1' && badge('store').style.display === 'inline-block', 'pedido aberto acende badge 1 da loja');
+    s.data.vpn.owned.push('vpn_edge');
+    const dc = s.disableCamera('cam_01');
+    comp._refreshBadges();
+    ok(dc.ok && badge('cameras').textContent === '1' && badge('cameras').style.display === 'inline-block' && badge('cameras').style.background === '#7dffb0', 'câmera desligada acende badge 1 verde de câmeras');
+    const supIcon = document.querySelector('#vantaIcons .vicon[data-app="suppliers"]');
+    ok(!!supIcon, 'ícone de Fornecedores presente no desktop');
+    supIcon.click();
+    const sw = comp.windows.get('suppliers');
+    ok(!!sw && sw.body.textContent.includes('FORNECEDORES') && spy.count('uiClick') >= 1, 'clicar no ícone abre a janela de Fornecedores com som');
+    comp.closeWindow('suppliers');
+    ok(!comp.windows.has('suppliers'), 'closeWindow fecha a janela de Fornecedores');
+    comp.close('exit');
+    ok(!comp.isOpen && comp.windows.size === 0, 'close(exit) desliga o VANTA e limpa janelas');
+  } catch (e) { ok(false, 'desktop M3: ' + errMsg(e)); }
+
+  section('M3 — PWA, Capacitor e arquivos da versão 0.3.0');
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const ROOT = path.resolve(__dirname, '..');
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    ok(pkg.version === '0.3.0' && /M3/.test(pkg.description || ''), 'package.json na versão 0.3.0 com descrição M3');
+    ok(!!(pkg.scripts && pkg.scripts.test && pkg.scripts['prepare:www'] && pkg.scripts['prepare:www'].includes('prepare-www.sh')), 'scripts test e prepare:www presentes');
+    ok(['@capacitor/core', '@capacitor/cli', '@capacitor/android'].every(k => !!(pkg.devDependencies && pkg.devDependencies[k])), 'devDependencies do Capacitor declaradas');
+    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'));
+    ok(manifest.orientation === 'landscape' && manifest.display === 'fullscreen' && manifest.lang === 'pt-BR', 'manifest: paisagem, tela cheia e pt-BR');
+    const pngSig = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+    const iconBad = [];
+    let pngCount = 0;
+    for (const ic of (manifest.icons || [])) {
+      const p = path.join(ROOT, String(ic.src || '').replace(/^\.\//, ''));
+      if (!fs.existsSync(p)) { iconBad.push(ic.src); continue; }
+      if (/\.png$/i.test(ic.src)) {
+        pngCount++;
+        const b = fs.readFileSync(p).subarray(0, 8);
+        if (b.length !== 8 || !b.equals(pngSig)) iconBad.push(ic.src);
+      }
+    }
+    ok((manifest.icons || []).length >= 4 && pngCount >= 3 && iconBad.length === 0, 'todos os ícones do manifest existem e os PNGs têm assinatura válida');
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    ok(/rel="manifest"/.test(html) && html.includes('OS 1.0.0') && html.includes('v0.3.0'), 'index.html tem manifest, VANTA OS 1.0.0 e rodapé v0.3.0');
+    const htmlIds = ['hungerChip', 'fedChip', 'blockChip', 'minimap', 'minimapLabel', 'minimapEvent', 'serviceModal', 'photoFlash', 'rotate'];
+    const missingIds = htmlIds.filter(id => !html.includes('id="' + id + '"'));
+    ok(missingIds.length === 0, 'index.html contém os IDs M3 do HUD/minimapa/modais' + (missingIds.length ? ' (faltam: ' + missingIds.join(', ') + ')' : ''));
+    const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    ok(sw.includes('blackline-m3-v0.3.0'), 'service worker usa cache blackline-m3-v0.3.0');
+    const m = sw.match(/const SHELL\s*=\s*\[([\s\S]*?)\];/);
+    const shell = m ? Array.from(m[1].matchAll(/'([^']+)'/g)).map(x => x[1]) : [];
+    const missingShell = shell.filter(p => p !== './' && !fs.existsSync(path.join(ROOT, p)));
+    ok(!!m && shell.length > 20 && missingShell.length === 0, 'todos os arquivos do SHELL do service worker existem' + (missingShell.length ? ' (faltam: ' + missingShell.join(', ') + ')' : ''));
+    ok(['src/data/m3.js', 'src/ui/minimap.js', 'src/world/crowd.js', 'src/world/feds.js', 'src/world/worldmap.js'].every(p => shell.includes(p)), 'SHELL inclui m3, minimapa, crowd, feds e worldmap');
+    const cap = JSON.parse(fs.readFileSync(path.join(ROOT, 'capacitor.config.json'), 'utf8'));
+    ok(cap.webDir === 'www' && cap.appId === 'com.vetka.blackline', 'capacitor.config.json: webDir www e appId com.vetka.blackline');
+    const prepPath = path.join(ROOT, 'scripts', 'prepare-www.sh');
+    const prepTxt = fs.existsSync(prepPath) ? fs.readFileSync(prepPath, 'utf8') : '';
+    ok(fs.existsSync(prepPath) && /www/.test(prepTxt) && /index\.html/.test(prepTxt), 'scripts/prepare-www.sh monta a pasta www com index.html');
+  } catch (e) { ok(false, 'PWA/versão: ' + errMsg(e)); }
+
+  // ============ RENDER FINAL ============
+  section('Render NullEngine + descarte');
+  try {
+    // M2: apartamento e rua habilitados juntos (mundo contínuo, sem alternância)
+    apt.setEnabled(true); street.setEnabled(true); vehicle.setEnabled(true);
+    camera.position.set(2.2, 1.64, -13.35); camera.rotation.set(0, 3.0, 0);
+    scene.render();
+    street.update(1 / 60, 500, { x: 3.0, z: -10.5 });
+    camera.position.set(0.2, 1.64, -10.1); camera.rotation.set(0, 0, 0);
+    scene.render();
+    camera.position.set(5.2, 1.4, -5.1);
+    scene.render();
+    ok(apt.root.isEnabled() && street.root.isEnabled(), 'apto e rua continuam habilitados juntos');
+    ok(true, 'scene.render() executou sem exceções');
+    ok(scene.meshes.length > 150, 'total de malhas do mundo: ' + scene.meshes.length);
+    ok(scene.lights.length > 5, 'total de luzes: ' + scene.lights.length);
+    ok(scene.materials.length < 120, 'materiais compartilhados: ' + scene.materials.length);
+  } catch (e) { ok(false, 'render: ' + errMsg(e)); }
+
+  try { scene.dispose(); engine.dispose(); ok(true, 'dispose sem erros'); } catch (e) { ok(false, 'dispose: ' + e.message); }
+
+  console.log('\n----------------------------------------');
+  console.log('RESULTADO: ' + pass + ' passaram, ' + fail + ' falharam');
+  if (fail) { console.log('Falhas:'); failures.forEach(f => console.log(' - ' + f)); process.exitCode = 1; }
+})().catch((e) => { console.error('ERRO FATAL NO TESTE:', e); process.exitCode = 2; });
