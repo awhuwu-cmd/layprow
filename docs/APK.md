@@ -2,19 +2,23 @@
 
 ## Situação real nesta entrega
 
-- **APK gerado:** não. Nenhum `.apk` ou `.aab` foi produzido neste ambiente.
+- **APK debug gerado:** sim, pelo GitHub Actions no repositório `awhuwu-cmd/layprow`
+  (workflow **Build Android APK (M3)**, release `m3-build-2`, ~6,1 MB):
+  <https://github.com/awhuwu-cmd/layprow/releases/tag/m3-build-2>. Ainda **não foi
+  instalado nem testado em aparelho real**.
 - **PWA instalável:** sim. O jogo continua sendo um site estático com `manifest.webmanifest`,
   `sw.js` (cache offline `blackline-m3-v0.3.0`), ícones em `icons/` e registro opcional do
   service worker em `src/main.js`.
-- **Projeto Capacitor:** preparado, mas não compilado. Existem `capacitor.config.json`,
+- **Projeto Capacitor:** preparado e compilado no CI (`.github/workflows/android.yml`):
+  instala dependências, monta `www/`, roda `npx cap add android`, trava
+  `sensorLandscape` e compila `./gradlew assembleDebug`. Existem `capacitor.config.json`,
   dependências declaradas em `package.json` (`@capacitor/core`, `@capacitor/cli`,
-  `@capacitor/android` na linha 6.1) e o script `scripts/prepare-www.sh`, que monta a pasta
-  `www/` com os arquivos que o Capacitor empacota.
+  `@capacitor/android` na linha 6.1) e o script `scripts/prepare-www.sh`.
 - **Validação em aparelho:** o PWA e o APK **não** foram abertos/testados em nenhum
   aparelho real nesta etapa. Os testes automáticos cobrem lógica, DOM simulado e os
   arquivos de configuração; não cobrem WebView, GPU, toque, áudio ou ícone na launcher.
 
-## Por que o APK não foi gerado
+## Por que o APK não é gerado neste celular
 
 O ambiente de desenvolvimento é um celular Android rodando Alpine Linux (proot), sem:
 
@@ -169,8 +173,9 @@ Capacitor não herda isso automaticamente. Antes de distribuir:
 | Item | Estado |
 |---|---|
 | Site estático / PWA | Pronto para servir por HTTP e instalar no Chrome |
-| `www/` para Capacitor | Gerado por `sh scripts/prepare-www.sh` (testado) |
+| `www/` para Capacitor | Gerado por `sh scripts/prepare-www.sh` (testado) e no CI |
 | Configuração Capacitor | Pronta no repositório |
-| Projeto `android/` | Não gerado (depende de `npm install` + `npx cap add android`) |
-| APK debug/release | **Não gerado** — bloqueado pela falta de JDK/SDK/Gradle/npm e espaço |
+| Projeto `android/` | Gerado no CI pelo `npx cap add android` (não fica no repositório) |
+| APK debug | **Gerado pelo GitHub Actions** — release `m3-build-2` (~6,1 MB) |
+| APK release assinado | Não gerado (exige keystore própria) |
 | Teste em aparelho real | **Não realizado** |
