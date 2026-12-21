@@ -44,14 +44,16 @@ instalar como PWA (manifest + service worker + ícones).
   sh scripts/prepare-www.sh     # ou: npm run prepare:www
   ```
   O bit de execução não persiste neste armazenamento; use `sh`/npm em vez de `./`.
-- **APK:** o APK de depuração é gerado na nuvem pelo GitHub Actions do repositório
+- **APK:** o APK de depuração foi gerado na nuvem pelo GitHub Actions do repositório
   [`awhuwu-cmd/layprow`](https://github.com/awhuwu-cmd/layprow) e publicado em
-  Releases (`m4-build-*` para o M4, com `project-blackline-m4-debug.apk`; o M3
-  continua em `m3-build-2`). O workflow está em `.github/workflows/android.yml`;
-  ele não ocupa espaço no celular e no M4 injeta **modo imersivo** (tela cheia,
-  barras escondidas, recorte de câmera) na `MainActivity`, além de
-  `sensorLandscape`. Ainda **não foi instalado/testado em aparelho real**. Passo a
-  passo, bloqueios e checklist em [`docs/APK.md`](docs/APK.md).
+  [Releases — `m4-build-3`](https://github.com/awhuwu-cmd/layprow/releases/tag/m4-build-3)
+  (~6,1 MB, `project-blackline-m4-debug.apk`; o M3 continua em `m3-build-2`). Uma
+  cópia também está em `Download/project-blackline-m4-debug.apk`. O workflow está
+  em `.github/workflows/android.yml`; ele não ocupa espaço no celular e no M4
+  injeta **modo imersivo** (tela cheia, barras escondidas, recorte de câmera) na
+  `MainActivity`, além de `sensorLandscape` (o patch compilou no primeiro build).
+  Ainda **não foi instalado/testado em aparelho real**. Passo a passo, bloqueios e
+  checklist em [`docs/APK.md`](docs/APK.md).
 
 > O agente não consegue ver a tela, ouvir o áudio nem tocar no aparelho neste
 > ambiente. O M4 foi validado por testes automáticos (ver "Testes"), não por
@@ -552,7 +554,7 @@ instalação/execução de um APK. Isso precisa ser conferido no aparelho.
 
 ## Limites conhecidos e próximos passos
 
-- **APK:** debug gerado pelo GitHub Actions (`m4-build-*` para o M4; `m3-build-2` para o M3); build assinado de produção ainda não; veja `docs/APK.md`.
+- **APK:** debug gerado pelo GitHub Actions (`m4-build-3` para o M4; `m3-build-2` para o M3); build assinado de produção ainda não; veja `docs/APK.md`.
 - **Sem verificação em aparelho real** nesta etapa (visual, áudio, toque, WebView).
 - Ainda não há rotinas de NPC por horário, pathfinding completo, trânsito com
   semáforos/faixas completos, mais interiores, facções, investigação narrativa

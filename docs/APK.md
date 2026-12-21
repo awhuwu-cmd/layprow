@@ -1,17 +1,20 @@
-# PROJECT BLACKLINE — APK, PWA e Capacitor (M3)
+# PROJECT BLACKLINE — APK, PWA e Capacitor (M4)
 
 ## Situação real nesta entrega
 
 - **APK debug gerado:** sim, pelo GitHub Actions no repositório `awhuwu-cmd/layprow`
-  (workflow **Build Android APK (M3)**, release `m3-build-2`, ~6,1 MB):
-  <https://github.com/awhuwu-cmd/layprow/releases/tag/m3-build-2>. Ainda **não foi
+  (workflow **Build Android APK (M4)**, release `m4-build-3`, ~6,1 MB):
+  <https://github.com/awhuwu-cmd/layprow/releases/tag/m4-build-3>. O build passou
+  pelos testes (`1124 passaram, 0 falharam`), aplicou `sensorLandscape` e o modo
+  imersivo (`applyImmersive()` em `MainActivity.java`) e compilou com sucesso; uma
+  cópia está em `Download/project-blackline-m4-debug.apk`. Ainda **não foi
   instalado nem testado em aparelho real**.
 - **PWA instalável:** sim. O jogo continua sendo um site estático com `manifest.webmanifest`,
-  `sw.js` (cache offline `blackline-m3-v0.3.0`), ícones em `icons/` e registro opcional do
+  `sw.js` (cache offline `blackline-m4-v0.4.0`), ícones em `icons/` e registro opcional do
   service worker em `src/main.js`.
 - **Projeto Capacitor:** preparado e compilado no CI (`.github/workflows/android.yml`):
   instala dependências, monta `www/`, roda `npx cap add android`, trava
-  `sensorLandscape` e compila `./gradlew assembleDebug`. Existem `capacitor.config.json`,
+  `sensorLandscape`, injeta o modo imersivo nativo e compila `./gradlew assembleDebug`. Existem `capacitor.config.json`,
   dependências declaradas em `package.json` (`@capacitor/core`, `@capacitor/cli`,
   `@capacitor/android` na linha 6.1) e o script `scripts/prepare-www.sh`.
 - **Validação em aparelho:** o PWA e o APK **não** foram abertos/testados em nenhum
@@ -37,13 +40,13 @@ sem confirmação; veja "Como gerar o APK em um PC" abaixo.
 
 | Arquivo | Função |
 |---|---|
-| `index.html` | Shell do jogo, IDs M3 e CSS; carrega `src/main.js` como módulo ES |
+| `index.html` | Shell do jogo, IDs/CSS M4 (tela cheia, VANTA, geladeira, mãos); carrega `src/main.js` como módulo ES |
 | `manifest.webmanifest` | Nome, idioma `pt-BR`, `display: fullscreen`, `orientation: landscape`, tema e 4 ícones |
-| `sw.js` | Service worker cache-first do shell `blackline-m3-v0.3.0` |
+| `sw.js` | Service worker cache-first do shell `blackline-m4-v0.4.0` |
 | `icons/icon.svg`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` | Ícones do PWA e base para o ícone Android |
 | `capacitor.config.json` | `appId: com.vetka.blackline`, `appName: Project Blackline`, `webDir: www` |
 | `scripts/prepare-www.sh` | Copia `index.html`, `manifest.webmanifest`, `sw.js`, `src/`, `vendor/` e `icons/` para `www/` |
-| `package.json` | Versão `0.3.0`, scripts `prepare:www`, `cap:add`, `cap:sync` e dependências Capacitor |
+| `package.json` | Versão `0.4.0`, scripts `prepare:www`, `cap:add`, `cap:sync` e dependências Capacitor |
 
 Observação sobre permissões: neste armazenamento compartilhado o bit de execução não
 persiste. Por isso rode **`sh scripts/prepare-www.sh`** ou **`npm run prepare:www`**;
@@ -53,16 +56,17 @@ não dependa de `./scripts/prepare-www.sh` nem de `chmod +x`.
 
 O repositório inclui `.github/workflows/android.yml`. O build roda em `ubuntu-latest`
 com Node 20, JDK 17 e Android SDK 34, roda os testes, monta `www/`, cria o projeto
-Android com Capacitor, trava `sensorLandscape` e compila `assembleDebug`.
+Android com Capacitor, trava `sensorLandscape`, injeta `applyImmersive()` (tela
+cheia, barras escondidas, recorte de câmera) e compila `assembleDebug`.
 
 1. Crie um repositório (de preferência público, ex.: `project-blackline`) no GitHub.
 2. Envie os arquivos do projeto para a branch `main` (incluindo `.github/`).
-3. O workflow **Build Android APK (M3)** dispara sozinho no push; também pode ser
-   rodado à mão em **Actions → Build Android APK (M3) → Run workflow**.
-4. Ao terminar (~5–8 min), o APK fica em dois lugares:
-   - **Releases** do repositório, na tag `m3-build-<número>`, como
-     `project-blackline-m3-debug.apk` (download direto no celular);
-   - **Actions → run → Artifacts**, como `project-blackline-m3-debug-apk` (zip).
+3. O workflow **Build Android APK (M4)** dispara sozinho no push; também pode ser
+   rodado à mão em **Actions → Build Android APK (M4) → Run workflow**.
+4. Ao terminar (~2–5 min), o APK fica em dois lugares:
+   - **Releases** do repositório, na tag `m4-build-<número>`, como
+     `project-blackline-m4-debug.apk` (download direto no celular);
+   - **Actions → run → Artifacts**, como `project-blackline-m4-debug-apk` (zip).
 5. Baixe no celular e instale (permita instalar de fonte desconhecida/este navegador).
 
 Se a publicação em Releases falhar por permissão do `GITHUB_TOKEN`, o artifact na
@@ -161,9 +165,16 @@ Capacitor não herda isso automaticamente. Antes de distribuir:
 - [ ] WebGL2/NullEngine não vale aqui: conferir FPS e draw calls em celular real.
 - [ ] Toque: joystick flutuante, olhar, PULAR, CORRER/FREIO, E/SAIR, VANTA.
 - [ ] Áudio: primeiro gesto destrava o Web Audio; sirene, passos, cliques.
-- [ ] VanTA em tela pequena: grupos do desktop, dock, janelas arrastáveis e apps M3.
+- [ ] VANTA em tela pequena: tela inicial INÍCIO com 3 grupos, dock com 14 botões,
+      fontes legíveis, janelas arrastáveis/redimensionáveis.
+- [ ] Tela cheia: botão `⛶` do HUD e do VANTA, entrada automática ao iniciar e
+      barras do sistema escondidas no APK (modo imersivo).
 - [ ] Tecla/botão de foto (`C` no teclado; no toque, usar Minha Loja → TIRAR FOTO).
-- [ ] Minimapa, serviços do bairro, banco Atlas e federais.
+- [ ] Minimapa com anel norte, serviços do bairro, banco Atlas e federais.
+- [ ] Carro em terceira pessoa, câmera atrás do sedan e setas/faixas do anel norte.
+- [ ] Mercado e Correios visitáveis: entrar pela fachada, usar o balcão e sair.
+- [ ] Mãos visíveis: preparo manual no app Encomendas e animação de entrega.
+- [ ] Rivais (Corvo, Vespa, Mula), TV com 3 canais e geladeira grátis no apto.
 - [ ] Salvar, fechar o app, reabrir e continuar.
 - [ ] Instalar como PWA no Chrome Android ("Adicionar à tela inicial") e testar offline
       com o service worker.
@@ -176,6 +187,6 @@ Capacitor não herda isso automaticamente. Antes de distribuir:
 | `www/` para Capacitor | Gerado por `sh scripts/prepare-www.sh` (testado) e no CI |
 | Configuração Capacitor | Pronta no repositório |
 | Projeto `android/` | Gerado no CI pelo `npx cap add android` (não fica no repositório) |
-| APK debug | **Gerado pelo GitHub Actions** — release `m3-build-2` (~6,1 MB) |
+| APK debug | **Gerado pelo GitHub Actions** — release `m4-build-3` (~6,1 MB) |
 | APK release assinado | Não gerado (exige keystore própria) |
 | Teste em aparelho real | **Não realizado** |
