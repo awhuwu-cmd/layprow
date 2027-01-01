@@ -76,7 +76,7 @@ export function buildApartment(scene, mats, opts) {
   }
 
   // ================= CASCA =================
-  box('floor', 8.8, 0.12, 7.4, 0, -0.06, 0, mats.floor, { receive: true });
+  box('floor', 8.8, 0.12, 7.4, 0, -0.054, 0, mats.floor, { receive: true });
   box('ceilingMesh', 8.8, 0.12, 7.4, 0, 2.81, 0, mats.ceiling);
 
   // parede oeste e leste
@@ -222,7 +222,7 @@ export function buildApartment(scene, mats, opts) {
   box('tvBox', 0.34, 0.07, 0.2, 1.42, 0.56, 3.2, mats.plastic);
   addCol(-0.66, 1.46, 3.0, 3.5);
   // quadro na parede leste
-  plane('poster', 0.92, 1.26, 4.14, 1.62, 0.15, mats.poster, -Math.PI / 2);
+  plane('poster', 0.92, 1.26, 4.14, 1.62, 0.15, mats.poster, Math.PI / 2);
   box('shelf', 0.34, 0.05, 1.1, 4.0, 2.05, 1.75, mats.woodDark, { cast: !!shadowGen });
   const bookMats = [mats.fabricSofa, mats.fabricBed, mats.blanket, mats.woodLight, mats.blanket, mats.pillow];
   for (let i = 0; i < 7; i++) {

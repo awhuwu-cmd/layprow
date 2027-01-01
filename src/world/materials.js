@@ -54,7 +54,7 @@ export class WorldMaterials {
     m.diffuseColor = new BABYLON.Color3(0, 0, 0);
     m.specularColor = new BABYLON.Color3(0, 0, 0);
     m.emissiveTexture = tex;
-    m.emissiveColor = new BABYLON.Color3(1, 1, 1);
+    m.emissiveColor = new BABYLON.Color3(0, 0, 0);
     m.disableLighting = true;
     m.maxSimultaneousLights = 0;
     m.backFaceCulling = false;   // M2: letreiros visíveis dos dois lados (planos estavam de costas)
@@ -222,7 +222,7 @@ export class WorldMaterials {
       emiss.wrapU = emiss.wrapV = BABYLON.Texture.WRAP_ADDRESSMODE;
       const m = this.std('m_facade' + v, '#ffffff', false);
       m.diffuseTexture = albedo; m.emissiveTexture = emiss;
-      m.emissiveColor = new BABYLON.Color3(1, 1, 1);
+      m.emissiveColor = new BABYLON.Color3(0, 0, 0);
       m.maxSimultaneousLights = 3;
       this.facades.push(m);
       this.nightMats.push(m);
@@ -271,7 +271,7 @@ export class WorldMaterials {
     this.windowMat = this.std('m_windowView', '#ffffff', false);
     this.windowMat.diffuseTexture = viewDay;
     this.windowMat.emissiveTexture = viewNight;
-    this.windowMat.emissiveColor = new BABYLON.Color3(1, 1, 1);
+    this.windowMat.emissiveColor = new BABYLON.Color3(0, 0, 0);
     this.windowMat.maxSimultaneousLights = 1;
     this.windowMat.backFaceCulling = false;
     this.nightMats.push(this.windowMat);
@@ -306,7 +306,7 @@ export class WorldMaterials {
     this.screenOff = this.dyn('screenOff', 512, 288, drawScreen(false));
     this.screenMat = new BABYLON.StandardMaterial('m_screen', S);
     this.screenMat.diffuseColor = new BABYLON.Color3(0, 0, 0); this.screenMat.specularColor = new BABYLON.Color3(0.25, 0.3, 0.4);
-    this.screenMat.emissiveTexture = this.screenOff; this.screenMat.emissiveColor = new BABYLON.Color3(0.8, 0.85, 1);
+    this.screenMat.emissiveTexture = this.screenOff; this.screenMat.emissiveColor = new BABYLON.Color3(0, 0, 0);
     this.screenMat.disableLighting = true; this.screenMat.maxSimultaneousLights = 0; this.screenMat.backFaceCulling = false;
 
     // M4: canais de TV desenhados no mesmo DynamicTexture (captura a variável ctx do callback)
@@ -361,7 +361,7 @@ export class WorldMaterials {
     this._drawTvChannel = drawTvChannel;
     this.tvMat = new BABYLON.StandardMaterial('m_tv', S);
     this.tvMat.diffuseColor = new BABYLON.Color3(0, 0, 0); this.tvMat.specularColor = new BABYLON.Color3(0.2, 0.24, 0.3);
-    this.tvMat.emissiveTexture = this.tvOff; this.tvMat.emissiveColor = new BABYLON.Color3(1, 1, 1);
+    this.tvMat.emissiveTexture = this.tvOff; this.tvMat.emissiveColor = new BABYLON.Color3(0, 0, 0);
     this.tvMat.disableLighting = true; this.tvMat.maxSimultaneousLights = 0; this.tvMat.backFaceCulling = false;
     this.tvMat.specularPower = 64;
 
@@ -436,7 +436,7 @@ export class WorldMaterials {
     this.doorPlate.diffuseColor = new BABYLON.Color3(0, 0, 0);
     this.doorPlate.specularColor = new BABYLON.Color3(0, 0, 0);
     this.doorPlate.emissiveTexture = doorPlate;
-    this.doorPlate.emissiveColor = new BABYLON.Color3(0.9, 0.95, 1.0);
+    this.doorPlate.emissiveColor = new BABYLON.Color3(0, 0, 0);
     this.doorPlate.disableLighting = true; this.doorPlate.maxSimultaneousLights = 0;
 
     this.dropBeacon = this.std('m_dropBeacon', '#0a1c16', false);
@@ -464,15 +464,15 @@ export class WorldMaterials {
 
   setNight(night, lightsOn) {
     const on = lightsOn !== undefined ? lightsOn : night > 0.5;
-    for (const m of this.facades) m.emissiveColor = new BABYLON.Color3(on ? 1 : 0.22, on ? 1 : 0.22, on ? 1 : 0.24);
-    if (this.windowMat) this.windowMat.emissiveColor = new BABYLON.Color3(on ? 1 : 0.0, on ? 1 : 0.0, on ? 1 : 0.0);
+    for (const m of this.facades) m.emissiveTexture.level = on ? 1 : 0.15;
+    if (this.windowMat) this.windowMat.emissiveTexture.level = on ? 1 : 0;
     for (const m of this.neonMats) {
       const k = on ? 1.0 : 0.55;
-      m.emissiveColor = new BABYLON.Color3(k, k, k);
+      m.emissiveTexture.level = k;
     }
     if (this._skyMat) {
       const k = 0.18 + 0.82 * Math.max(0, Math.min(1, night == null ? 1 : night));
-      this._skyMat.emissiveColor = new BABYLON.Color3(k, k, k * 1.05);
+      this._skyMat.emissiveTexture.level = k;
     }
     if (this._moonMat) {
       const k = 0.12 + 0.88 * Math.max(0, Math.min(1, night == null ? 1 : night));

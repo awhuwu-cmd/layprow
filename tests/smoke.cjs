@@ -490,10 +490,10 @@ function findBtn(root, re) {
     dn = new DayNight(scene, 21 * 60 + 30);
     dn.apply(true);
     ok(dn.night > 0.99 && dn.onLights === true, '21:30 é noite com luzes');
-    ok(Math.abs(scene.fogDensity - 0.016) < 1e-6, 'neblina forte à noite (0.016)');
+    ok(Math.abs(scene.fogDensity - 0.009) < 1e-6, 'neblina noturna otimizada (0.009)');
     dn.minutes = 12 * 60; dn.apply(true);
     ok(dn.night === 0 && dn.onLights === false, 'meio-dia é dia sem luzes');
-    ok(Math.abs(scene.fogDensity - 0.006) < 1e-6, 'neblina leve de dia (0.006)');
+    ok(Math.abs(scene.fogDensity - 0.005) < 1e-6, 'neblina diurna otimizada (0.005)');
     ok(dn.phase === 'TARDE', 'fase à tarde: ' + dn.phase);
     dn.minutes = 21 * 60 + 30;
     dn.sleepUntilMorning();
@@ -2823,7 +2823,7 @@ function findBtn(root, re) {
     const missingIds = htmlIds.filter(id => !html.includes('id="' + id + '"'));
     ok(missingIds.length === 0, 'index.html contém os IDs M3 do HUD/minimapa/modais' + (missingIds.length ? ' (faltam: ' + missingIds.join(', ') + ')' : ''));
     const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    ok(sw.includes('blackline-m4-v0.4.0'), 'service worker usa cache blackline-m4-v0.4.0');
+    ok(sw.includes('blackline-m4-v0.4.1'), 'service worker usa cache blackline-m4-v0.4.1');
     const m = sw.match(/const SHELL\s*=\s*\[([\s\S]*?)\];/);
     const shell = m ? Array.from(m[1].matchAll(/'([^']+)'/g)).map(x => x[1]) : [];
     const missingShell = shell.filter(p => p !== './' && !fs.existsSync(path.join(ROOT, p)));

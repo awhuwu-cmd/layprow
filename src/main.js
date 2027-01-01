@@ -4,6 +4,7 @@
 import { APP, QUALITY, loadSettings, saveSettings, prettyKey } from './core/config.js';
 import { GameState, defaultState } from './core/state.js';
 import { Input } from './core/input.js';
+import { optimizeWorld } from './core/perf.js';
 import { AudioEngine } from './core/audio.js';
 import { DayNight } from './core/time.js';
 import { $, show, toast, fade, sleep, formatSavedAt, formatMoney, escapeHtml } from './core/ui.js';
@@ -43,6 +44,8 @@ let state = null;
 let engine = null, scene = null, camera = null, mats = null, apt = null, street = null, vehicle = null, player = null, dayNight = null, computer = null, police = null;
 let crowd = null, feds = null, minimap = null;
 let interiors = null, rivals = null, hands = null;
+let perf = null;
+let minimapClock = 0;
 let menu = null, hud = null, touch = null, settingsUI = null;
 let serviceOpen = false, servicePoi = null;
 let fridgeOpen = false;
@@ -437,6 +440,10 @@ function buildGame(loaded) {
     onToast: (text, opts) => toast(text, opts)
   });
   syncDropMarker(true);
+  perf = optimizeWorld(engine, scene, camera, {
+    apt, street, interiors,
+    baseScale: () => (QUALITY[settings.graphics.quality] || QUALITY.medio).scale
+  });
 }
 
 function styleDropBeacon() {
@@ -1418,7 +1425,8 @@ function tick() {
       car: driving ? { x: vehicle.x, z: vehicle.z, yaw: vehicle.yaw, speed: vehicle.speed } : null
     });
   }
-  updateMinimap(dt);
+  minimapClock += dt;
+  if (minimapClock >= 1 / 15) { updateMinimap(minimapClock); minimapClock = 0; }
 
   computer.setClock(state.clock());
   hud.update(state, {
@@ -1431,6 +1439,7 @@ function tick() {
     roadLabel: roadNameAt(player.x, player.z),
     computer: false
   });
+  if (perf) perf.update(dtRaw);
   scene.render();
   input.endFrame();
 }

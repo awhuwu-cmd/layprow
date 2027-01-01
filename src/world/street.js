@@ -675,9 +675,9 @@ export function buildStreet(scene, mats, opts) {
 
     const base = mats._nightOn === false ? 0.55 : 1;
     const flick = (Math.sin(now * 23.7) > 0.985 || Math.sin(now * 7.3 + 1) > 0.997) ? 0.45 : 1;
-    if (mats.neonVanta) mats.neonVanta.emissiveColor.set(flick * base, flick * base, flick * base);
+    if (mats.neonVanta) mats.neonVanta.emissiveTexture.level = flick * base;
     const f2 = Math.sin(now * 31.1 + 2) > 0.992 ? 0.5 : 1;
-    if (mats.neonNos) mats.neonNos.emissiveColor.set(f2 * base, f2 * base, f2 * base);
+    if (mats.neonNos) mats.neonNos.emissiveTexture.level = f2 * base;
 
     if (drop.on) {
       dropRoot.rotation.y = now * 1.1;

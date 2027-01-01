@@ -1,12 +1,12 @@
 // PROJECT BLACKLINE — service worker do PWA (shell offline; tudo local, nada de terceiros).
 // Estratégia: cache-first para os arquivos do jogo; navegação cai no index.html em cache.
-const CACHE = 'blackline-m4-v0.4.0';
+const CACHE = 'blackline-m4-v0.4.1';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'vendor/babylon.js',
   'src/main.js',
-  'src/core/audio.js', 'src/core/config.js', 'src/core/fullscreen.js', 'src/core/input.js', 'src/core/state.js',
+  'src/core/audio.js', 'src/core/config.js', 'src/core/fullscreen.js', 'src/core/input.js', 'src/core/perf.js', 'src/core/state.js',
   'src/core/time.js', 'src/core/ui.js',
   'src/data/fs.js', 'src/data/m3.js', 'src/data/messages.js', 'src/data/network.js', 'src/data/roadnet.js',
   'src/ui/apps.js', 'src/ui/computer.js', 'src/ui/hands.js', 'src/ui/hud.js', 'src/ui/menu.js',

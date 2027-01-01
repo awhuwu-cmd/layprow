@@ -81,11 +81,11 @@ export class DayNight {
 
     this.scene.clearColor = new BABYLON.Color4(r, g, bl, 1);
     this.scene.fogColor = new BABYLON.Color3(r * 0.9, g * 0.92, bl * 1.05);
-    this.scene.fogDensity = 0.006 + 0.010 * night;
+    this.scene.fogDensity = 0.005 + 0.004 * night;
 
-    this.hemi.intensity = 0.17 + 0.62 * (1 - night);
+    this.hemi.intensity = 0.75 + 0.15 * (1 - night);
     this.hemi.diffuse = new BABYLON.Color3(lerp(0.45, 0.78, 1 - night), lerp(0.5, 0.82, 1 - night), lerp(0.78, 0.9, 1 - night));
-    this.dir.intensity = 0.14 + 0.62 * (1 - night);
+    this.dir.intensity = 0.35 + 0.45 * (1 - night);
     this.dir.diffuse = new BABYLON.Color3(lerp(0.62, 1, 1 - night), lerp(0.72, 0.96, 1 - night), lerp(1, 0.88, 1 - night));
 
     const lightsOn = h < 6.6 || h > 18.4;
