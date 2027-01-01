@@ -764,6 +764,255 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
   .hc-gloves{height:88px}
   .hc-actions .btn-line{min-height:44px}
 }
+
+/* ================= M5: CENTRAL DE SEGURANÇA, MISSÕES, EVENTOS, CORREIOS E LEGIBILIDADE ================= */
+/* botão de alertas no HUD (ao lado do botão de tela cheia) */
+#eventAlert{position:absolute;left:calc(50% + 28px);top:calc(10px + var(--safe-t));z-index:22;pointer-events:auto;min-height:44px;padding:0 11px;display:flex;align-items:center;gap:6px;border-radius:13px;border:1px solid rgba(126,224,255,.3);background:rgba(6,10,18,.78);color:#cfe6f7;font-size:10.5px;letter-spacing:.1em;backdrop-filter:blur(4px);touch-action:manipulation}
+#eventAlert .ea-ico{font-size:11px;color:var(--cyan)}
+#eventAlert i{font-style:normal;min-width:20px;height:20px;line-height:20px;border-radius:10px;text-align:center;background:rgba(126,224,255,.14);color:#8ea5ba;font-size:10.5px;font-weight:700;padding:0 4px}
+#eventAlert.has{border-color:rgba(246,196,83,.6);color:#fff1cf}
+#eventAlert.has .ea-ico{color:var(--gold)}
+#eventAlert.has i{background:var(--gold);color:#1b1305}
+#eventAlert.hot{border-color:rgba(255,106,106,.75);box-shadow:0 0 14px rgba(255,106,106,.28);animation:eventPulse 1.2s infinite}
+@keyframes eventPulse{50%{opacity:.72}}
+
+/* modal de alertas (eventos, defesa dos sites e incidentes dos Correios) */
+#eventModal{z-index:54;background:rgba(3,5,11,.8);backdrop-filter:blur(3px)}
+.event-panel{width:min(680px,94vw);max-height:88vh;border-radius:16px;overflow:hidden;border-color:rgba(246,196,83,.28)}
+.event-panel .panel-body{padding:14px 16px 16px}
+.event-queue{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.event-queue .event-tab{margin-top:0;min-height:34px;padding:6px 10px;font-size:10.5px}
+.event-tab.on{background:rgba(126,224,255,.12);border-color:var(--cyan);color:#eaf6ff}
+.event-tab.q-def{border-color:rgba(255,106,106,.4);color:#ffc2c2}
+.event-tab.q-cor{border-color:rgba(246,196,83,.45);color:var(--gold)}
+.event-result{border-left:3px solid var(--ok);background:rgba(12,32,24,.45);color:#bdf7d6;padding:8px 11px;border-radius:10px;font-size:11.5px;line-height:1.5;margin-bottom:10px}
+.event-card{border:1px solid rgba(126,224,255,.16);background:rgba(10,16,26,.65);border-radius:13px;padding:11px 12px;margin-bottom:8px;display:flex;flex-direction:column;gap:7px}
+.event-card.kind-policia,.event-card.kind-federal{border-color:rgba(255,106,106,.32)}
+.event-card.kind-rival{border-color:rgba(176,107,255,.35)}
+.event-card.kind-correios{border-color:rgba(246,196,83,.35)}
+.event-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.event-head b{font-size:14px;color:#eaf6ff;font-weight:600}
+.event-head small{font-size:10.5px;color:var(--gold);letter-spacing:.04em}
+.event-card p{margin:0;font-size:11.5px;line-height:1.55;color:#b9cde0}
+.event-card .btn-line{margin-top:0;justify-content:flex-start;text-align:left;width:100%}
+.event-choice-desc{display:block;font-size:10.5px;color:#7f95ab;line-height:1.45;margin:-3px 2px 3px}
+.event-expire{display:block;font-size:10.5px;color:#f6c453;line-height:1.45;border-top:1px dashed rgba(246,196,83,.22);padding-top:6px}
+.event-empty b{display:block;font-size:13px;color:#eaf6ff;margin-bottom:3px}
+.event-empty small{font-size:11px;color:#8ea6bc;line-height:1.5}
+
+/* app Segurança (sites próprios, defesa, melhorias) */
+.sec-head{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:7px}
+.sec-head div{border:1px solid rgba(126,224,255,.14);background:rgba(10,16,26,.55);border-radius:10px;padding:7px 9px}
+.sec-head small{display:block;font-size:9px;letter-spacing:.14em;color:#6f869b;margin-bottom:2px}
+.sec-head b{font-size:13px;color:#eaf6ff;font-weight:600}
+.sec-repbar{height:7px;margin-bottom:12px}
+.sec-alert{border:1px solid rgba(246,196,83,.35);background:rgba(30,22,8,.4);border-radius:13px;padding:10px 11px;margin-bottom:8px;display:flex;flex-direction:column;gap:7px}
+.sec-alert.sev-3{border-color:rgba(255,106,106,.5);background:rgba(40,12,12,.42)}
+.sec-alert-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.sec-alert-head b{font-size:13px;color:#fff1cf;font-weight:600}
+.sec-alert.sev-3 .sec-alert-head b{color:#ffd0c8}
+.sec-alert-head small{font-size:10.5px;color:var(--gold)}
+.sec-alert-desc{font-size:11.5px;line-height:1.5;color:#c7d6e4}
+.sec-options{display:flex;flex-direction:column;gap:5px}
+.sec-opt-wrap{display:flex;flex-direction:column;gap:2px}
+.sec-opt-wrap .btn-line{margin-top:0;justify-content:flex-start;text-align:left;width:100%}
+.sec-opt-wrap small{font-size:10.5px;color:#8ea6bc;line-height:1.4;padding-left:2px}
+.sec-site{border:1px solid rgba(126,224,255,.16);background:rgba(10,16,26,.58);border-radius:13px;padding:10px 11px;margin-bottom:8px;display:flex;flex-direction:column;gap:6px}
+.sec-site.locked{opacity:.72;border-style:dashed}
+.sec-site.offline{border-color:rgba(255,106,106,.45);background:rgba(36,12,12,.35)}
+.sec-site-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.sec-site-head b{font-size:13px;color:#eaf6ff;font-weight:600}
+.sec-site-head small{font-size:10.5px;letter-spacing:.05em;color:#8ea6bc}
+.sec-site-head small.ok{color:#7dffb0}
+.sec-site-head small.warn{color:#ff9a9a}
+.sec-site > small{font-size:11px;color:#9db3c7;line-height:1.5}
+.sec-site .bar{height:7px;margin:0}
+.sec-upgrades{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.sec-upgrades .btn-line{margin-top:0;min-height:38px;padding:6px 10px;font-size:10.5px}
+.sec-upgrade.on{border-color:var(--cyan);background:rgba(126,224,255,.14);color:#fff}
+.sec-hist{font-size:11px}
+
+/* app Diário: missões e eventos recorrentes */
+.journal-obj{border-left:3px solid var(--purple);background:rgba(28,18,44,.35);padding:8px 11px;border-radius:0 10px 10px 0;margin-bottom:10px;font-size:12px;line-height:1.55;color:#d8c9f5}
+.journal-obj span{display:block;font-size:9.5px;letter-spacing:.18em;color:#9f8ac4;margin-bottom:3px}
+.mission-card{border:1px solid rgba(176,107,255,.35);background:rgba(24,16,40,.45);border-radius:13px;padding:11px 12px;margin-bottom:9px;display:flex;flex-direction:column;gap:6px}
+.mission-card.complete{border-color:rgba(125,255,176,.4);color:#bdf7d6;font-size:12px;line-height:1.5}
+.mission-tag{font-size:9.5px;letter-spacing:.2em;color:#c9a6ff}
+.mission-title{font-size:16px;font-weight:700;color:#f3ecff;letter-spacing:.03em}
+.mission-card p{margin:0;font-size:11.5px;line-height:1.55;color:#c3d3e3}
+.mission-card p b{color:#e2d3ff;font-weight:600}
+.mission-steps{display:flex;flex-direction:column;gap:5px;margin-top:2px}
+.mission-step{display:flex;gap:8px;align-items:flex-start;border:1px solid rgba(126,224,255,.1);background:rgba(8,13,22,.5);border-radius:10px;padding:6px 8px;font-size:11.5px;color:#c3d3e3}
+.mission-step.done{border-color:rgba(125,255,176,.28);background:rgba(12,28,22,.42)}
+.mission-step .ms-check{font-size:13px;color:#61758a;line-height:1.2;width:16px;flex:0 0 auto;text-align:center}
+.mission-step.done .ms-check{color:var(--ok)}
+.mission-step b{font-weight:500;display:block;color:#dff2ff}
+.mission-step small{display:block;font-size:10.5px;color:#7f95ab;margin-top:1px}
+.mission-reward{border-top:1px dashed rgba(176,107,255,.25);padding-top:6px;font-size:11.5px;line-height:1.55;color:#c9b8ff}
+.mission-reward b{color:#e9dcff;font-weight:600}
+
+/* Carteira, Encomendas, Arquivos e Mensagens */
+.m5-incident{border:1px solid rgba(255,106,106,.4);background:rgba(40,12,12,.4);border-radius:12px;padding:9px 10px;margin-bottom:7px;display:flex;flex-direction:column;gap:5px}
+.m5-incident b{font-size:12.5px;color:#ffd0c8;font-weight:600}
+.m5-incident small{font-size:10.5px;color:#c9a8a8;line-height:1.45}
+.m5-incident .btn-line{margin-top:0}
+.proc.track-row{flex-direction:column;align-items:flex-start;gap:2px;padding:6px 0;font-size:11px}
+.proc.track-row b{font-size:11.5px}
+.proc.track-row span{font-size:10.5px;color:#8ea5ba;line-height:1.4}
+.orders-tracking{border:1px solid rgba(246,196,83,.25);background:rgba(20,16,8,.28);border-radius:12px;padding:9px 10px;margin-top:8px}
+.file-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:8px}
+.file-head b{font-size:12.5px;color:#eaf6ff;font-weight:600}
+.file-head small{font-size:10px;color:#6f869b}
+.file-head .btn-line{margin-top:0;min-height:34px;padding:5px 10px;font-size:10.5px}
+.file-view{white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.65;color:#c6d8e8;border:1px solid rgba(126,224,255,.14);border-radius:12px;padding:11px 12px;background:rgba(6,10,18,.65)}
+.thread-item.sys{border:1px dashed rgba(126,224,255,.28);background:rgba(10,22,34,.4);border-radius:10px;margin-bottom:2px}
+.thread-item.sys.on{border-color:var(--cyan);background:rgba(18,40,58,.55)}
+.thread-item.sys .av{border-color:rgba(126,224,255,.5);color:var(--cyan)}
+.svc-pkg.on{border-color:var(--cyan);background:rgba(126,224,255,.14);color:#fff}
+.order-actions .sec-pkg{margin-top:0;min-height:36px;padding:6px 9px;font-size:10.5px;flex:1 1 auto}
+
+/* ---- legibilidade M5: textos e alvos de toque maiores, hierarquia mais clara ---- */
+.vwin-body{font-size:13px;line-height:1.65}
+#computer .app-title{font-size:16px;letter-spacing:.13em}
+#computer .app-sub{font-size:11.5px;color:#8ea6bc;line-height:1.5}
+.btn-line{font-size:12px;min-height:42px;padding:9px 14px}
+#computer .btn-line{font-size:12px;min-height:42px}
+.app-row{font-size:12px;padding:8px 8px;gap:10px}
+.app-row .ico{width:28px;height:28px;font-size:13px}
+.app-row small{font-size:10.5px}
+.app-row .right{font-size:10.5px}
+.thread-item{padding:7px 6px;gap:9px}
+.thread-item .av{width:30px;height:30px;font-size:12px}
+.thread-item b{font-size:12.5px}
+.thread-item small{font-size:10.5px}
+.bubble{font-size:12px;line-height:1.55;padding:8px 10px}
+.bubble small{font-size:9.5px}
+.replies button{font-size:11px;min-height:38px;padding:7px 11px}
+.wallet-sub{font-size:11px}
+.tx{font-size:11.5px;padding:6px 0}
+.tx small{font-size:9.5px}
+.proc{font-size:11px;padding:4px 0}
+#computer .proc{font-size:11.5px}
+.note-item{font-size:12px;padding:7px 0}
+.note-item small{font-size:10px}
+.feed-post h4{font-size:12.5px}
+.feed-post p{font-size:11.5px;line-height:1.55}
+.feed-post .meta{font-size:10px}
+.feed-post .meta button{font-size:10px;min-height:32px;padding:3px 8px}
+.market-item b{font-size:12px}
+.market-item small{font-size:10.5px;line-height:1.45}
+.market-item .price{font-size:12px}
+.market-head{font-size:11.5px}
+.market-head small{font-size:10px}
+.tab-strip button{font-size:11px;min-height:38px;padding:7px 13px}
+.feed-composer input,.note-add input,.listing-form input,.listing-form select,.set-ctl select,.set-ctl input[type=text]{font-size:12px;min-height:40px}
+.term{font-size:12.5px;line-height:1.55}
+.term-in input{font-size:12.5px}
+.term-chips button{font-size:10px;min-height:32px}
+.order-h{font-size:12px;letter-spacing:.12em;padding-bottom:5px;margin-bottom:7px}
+.order-h span{font-size:10.5px}
+.order-card{padding:9px 10px}
+.order-card b{font-size:12.5px}
+.order-card .price{font-size:12.5px}
+.order-card small,#computer .order-card small,#computer .sup-card small,#computer .cam-card small,#computer .store-listing small{font-size:10.5px;line-height:1.5}
+.order-stat b{font-size:18px}
+.order-stat small{font-size:10px}
+.oc-goal{font-size:10.5px}
+.pack-head{font-size:12px}
+.pack-head .dim{font-size:10px}
+.photo-card b{font-size:12px}
+.photo-card small{font-size:10px}
+.app-banner{font-size:11px;line-height:1.55;padding:9px 11px}
+.svc-note{font-size:11.5px;line-height:1.55;color:#9db3c7}
+.svc-card{padding:11px 12px;gap:6px}
+.svc-head b{font-size:13.5px}
+.svc-card .price{font-size:13px}
+.svc-card small{font-size:11px;line-height:1.5;color:#8ea6bc}
+.svc-risk{font-size:11px;padding:7px 9px}
+.ship-preview small{font-size:10.5px}
+.ship-row{font-size:11px;padding:3px 0}
+.ship-risk{font-size:11px}
+.site-kicker{font-size:9px}
+.site-hero p{font-size:11px}
+.site-ticker{font-size:10px}
+.site-card h4{font-size:10px}
+.site-card p{font-size:10.5px}
+.site-fake{font-size:9px}
+.loja-search{font-size:10.5px}
+.loja-banner{font-size:10.5px}
+.loja-section-h{font-size:11px}
+.loja-section-h small{font-size:10px}
+.loja-card b{font-size:12px}
+.loja-card .price{font-size:12px}
+.loja-card small{font-size:10.5px}
+.loja-card .lc-foot{font-size:9.5px}
+.atlas-hero small{font-size:9px}
+.atlas-hero b{font-size:15px}
+.atlas-factor b{font-size:11.5px}
+.atlas-factor small{font-size:10.5px}
+.atlas-rec{font-size:11px}
+.hack-info small{font-size:9px}
+.hack-info b{font-size:12px}
+.hack-top{font-size:10px}
+.hack-meters .bar-row{font-size:10.5px}
+.hack-time{font-size:10.5px}
+.hack-foot{font-size:10.5px}
+.hack-warn{font-size:11px;line-height:1.5}
+.hack-result{font-size:11px;line-height:1.5}
+.hack-pulse{font-size:13px}
+.hack-offline b{font-size:13px}
+.hack-offline span{font-size:11px}
+.hack-offline small{font-size:10px}
+.toast{font-size:11.5px;line-height:1.5;padding:10px 13px}
+.toast small{font-size:9px}
+#objective{font-size:12.5px;line-height:1.55}
+#objectiveTitle{font-size:10px}
+.hud-hint{font-size:10px;line-height:1.65}
+.menu-foot{font-size:10px}
+.credits-copy{font-size:11.5px;line-height:1.75}
+.credits-copy .small{font-size:10px}
+.set-row{font-size:11px}
+.set-row .hint{font-size:9.5px}
+.settings-tabs button{font-size:11px}
+.pause-note{font-size:10px}
+.vicon .vname{font-size:12px}
+.vicon .vdesc{font-size:9.5px}
+.vh-a-name{font-size:13.5px}
+.vh-a-desc{font-size:11px}
+.vh-title{font-size:13.5px}
+.vh-desc{font-size:10.5px}
+.vgroup-title{font-size:10px}
+
+@media (max-width:760px), (max-height:430px){
+  #eventAlert{left:calc(50% + 24px);min-height:40px;padding:0 9px;font-size:9.5px}
+  #eventAlert .ea-txt{display:none}
+  .event-panel{max-height:92vh}
+  .sec-head{grid-template-columns:1fr}
+  .sec-head b{font-size:12px}
+  .vwin-body{font-size:12.5px}
+  #computer .app-sub{font-size:11px}
+  #computer .app-title{font-size:14.5px}
+  .btn-line,#computer .btn-line{font-size:11.5px;min-height:40px}
+  .toast{font-size:11px}
+  .svc-note{font-size:11px}
+  .svc-card small{font-size:10.5px}
+  .svc-head b{font-size:12.5px}
+  .order-h{font-size:11px}
+  .order-h span{font-size:10px}
+  .order-card small,#computer .order-card small{font-size:10px}
+  .mission-title{font-size:14.5px}
+  .mission-card p,.mission-step{font-size:11px}
+  .bubble{font-size:11.5px}
+  .thread-item b{font-size:12px}
+  .thread-item small{font-size:10px}
+  .market-item b,.feed-post h4,.loja-card b{font-size:11.5px}
+  .feed-post p{font-size:11px}
+  .hack-warn,.hack-result{font-size:10.5px}
+  .vicon .vname{font-size:10px}
+  .vicon .vdesc{display:none}
+  #objective{font-size:11.5px}
+  .menu-foot{font-size:8.5px}
+}
 </style>
 </head>
 <body>
@@ -807,7 +1056,7 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
       </nav>
     </div>
     <div class="menu-foot">
-      <span><b>M4</b> · BAIRRO ABERTO · MÃOS, LOJAS E RIVAIS · v0.4.0</span>
+      <span><b>M5</b> · OPERAÇÃO, DEFESA E CAMPANHA · v0.5.0</span>
       <span id="menuStatus">PAISAGEM · TOQUE OU TECLADO</span>
     </div>
   </div>
@@ -824,6 +1073,9 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
 <div id="hud" class="hidden">
   <div id="crosshair"></div>
   <button id="btnFullscreen" type="button" title="Tela cheia" aria-label="Tela cheia">⛶</button>
+  <button id="eventAlert" class="hidden" type="button" title="Central de alertas do bairro" aria-label="Central de alertas do bairro">
+    <span class="ea-ico">▲</span><span class="ea-txt">ALERTAS</span><i id="eventAlertCount">0</i>
+  </button>
   <div class="hud-top">
     <div class="hud-chip" id="clock">21:30<small id="dayLabel">DIA 1 · NOITE</small></div>
     <div class="hud-right">
@@ -887,6 +1139,17 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
   </div>
 </div>
 
+<!-- ============ CENTRAL DE ALERTAS (M5: eventos do bairro, defesa dos sites e Correios) ============ -->
+<div id="eventModal" class="screen hidden" role="dialog" aria-modal="true">
+  <div class="panel event-panel">
+    <div class="panel-head">
+      <h2 id="eventTitle">ALERTAS DO BAIRRO<small>eventos, defesa e Correios</small></h2>
+      <button class="xbtn" id="eventClose" type="button" aria-label="Fechar">×</button>
+    </div>
+    <div class="panel-body" id="eventBody"></div>
+  </div>
+</div>
+
 <!-- ============ MÃOS VISÍVEIS (M4: entrega e preparo manual) ============ -->
 <div id="handsLayer" class="hands-layer hidden"></div>
 
@@ -930,7 +1193,7 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
 <div id="credits" class="screen hidden">
   <div class="panel" style="width:min(520px,92vw)">
     <div class="panel-head">
-      <h2>CRÉDITOS<small>PROJECT BLACKLINE · M4</small></h2>
+      <h2>CRÉDITOS<small>PROJECT BLACKLINE · M5</small></h2>
       <button class="xbtn" data-act="close-credits">×</button>
     </div>
     <div class="panel-body credits-copy">
@@ -940,6 +1203,7 @@ button{font-family:var(--mono);color:var(--text);background:none;border:0;cursor
       <b>Áudio:</b> síntese Web Audio original, sem samples externos.<br>
       <b>Narrativa, mundo e personagens:</b> fictícios.</p>
       <p>VANTA, VETKA, a rede NÓS, o Banco Atlas, os Correios do jogo e todas as organizações citadas são invenções. Nenhum sistema real é acessado, nenhuma atividade ilegal é ensinada ou simulada de forma operacional: banco, câmeras, agências e comércio existem só dentro da ficção.</p>
+      <p><b>M5 · OPERAÇÃO, DEFESA E CAMPANHA:</b> Central de Segurança com sites próprios (Lok3s Supply, Nó 04 e Rádio Rua 9), reputação e melhorias; alertas de defesa digital fictícios com escolhas e consequências; eventos recorrentes do bairro (polícia, fiscalização, clientes, rivais, fornecedores e campanha); Correios interativos com conferência, embalagens, luvas, rastreio e incidentes; missões encadeadas com contexto, motivo, passos, recompensa e consequência; interface mais legível e testes ampliados.</p>
       <p><b>M4 · BAIRRO ABERTO:</b> tela cheia imersiva, VANTA redesenhado com tela inicial por grupos, bairro com anel norte e curvas, carro em terceira pessoa, mãos visíveis no preparo manual e nas entregas, Mercado e Correios visitáveis, geladeira funcional, TV com canais e rivais do bairro.</p>
       <p class="small">lok3s · VETKA · 2026 · feito no celular, para o celular.</p>
     </div>

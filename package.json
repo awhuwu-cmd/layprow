@@ -1,8 +1,8 @@
 {
   "name": "project-blackline",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
-  "description": "PROJECT BLACKLINE — simulador de vida dupla em primeira pessoa (M4: bairro aberto com anel norte, tela cheia, VANTA redesenhado, mãos visíveis, Mercado e Correios visitáveis, rivais e carro em terceira pessoa)",
+  "description": "PROJECT BLACKLINE — simulador de vida dupla em primeira pessoa (M5: Central de Segurança com sites próprios e defesa digital, eventos recorrentes, Correios interativos com rastreio, missões encadeadas, VANTA e interface mais legíveis)",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",

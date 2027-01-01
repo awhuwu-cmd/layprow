@@ -27,7 +27,7 @@ const DESCS = {
   terminal: 'linha de comando', browser: 'rede NÓS e sites', orders: 'lotes e entregas',
   suppliers: 'comprar insumos', store: 'anúncios e pedidos', cameras: 'desligar câmeras',
   messages: 'conversas', files: 'arquivos locais', wallet: 'saldo e aluguel',
-  journal: 'objetivo e notas', monitor: 'sistema', settings: 'tema e ajustes'
+  journal: 'missões e notas', monitor: 'sites e defesa', settings: 'tema e ajustes'
 };
 
 function clampNum(v, a, b) { return Math.max(a, Math.min(b, v)); }

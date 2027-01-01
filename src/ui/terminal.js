@@ -1,6 +1,7 @@
 // Terminal do VANTA: interpretador de comandos fictício com histórico, autocomplete e temas.
 // Nenhum comando executa qualquer ação fora deste estado de jogo simulado.
 import { listDir, readFile, fileTree, completePath, resolvePath, normalizePath, getNode, isDir } from '../data/fs.js';
+import { threatById, occurrenceById, incidentDefById } from '../data/m5.js';
 import { escapeHtml, formatMoney } from '../core/ui.js';
 
 const APP_ALIASES = {
@@ -15,6 +16,7 @@ const APP_ALIASES = {
   fornecedores: 'suppliers', suppliers: 'suppliers', fornecedor: 'suppliers',
   loja: 'store', store: 'store', minha_loja: 'store',
   cameras: 'cameras', 'câmeras': 'cameras', camera: 'cameras', central: 'cameras',
+  seguranca: 'monitor', 'segurança': 'monitor', defesa: 'monitor', sites: 'monitor',
   navegador: 'browser', browser: 'browser', net: 'browser', nos: 'browser', 'nós': 'browser'
 };
 
@@ -45,8 +47,13 @@ const HELP = {
   wallet: 'saldo e extrato; "wallet pagar" quita o aluguel',
   net: 'abre a rede NÓS (net feed | net mercado | net loja | net atlas | net vazio | net corvina | net meridiano)',
   status: 'mostra calor/procurado, fome, risco federal, estoque, VPN, câmeras e entrega ativa',
-  monitor: 'abre o monitor do sistema',
+  monitor: 'abre a Central de Segurança (sites próprios e alertas de defesa)',
   diario: 'abre o diário e o objetivo atual',
+  missoes: 'mostra a missão ativa, passos, recompensa e consequência',
+  defesa: 'lista sites próprios e alertas; "defesa resolver <alerta> <opcao>" e "defesa comprar <site> <melhoria>"',
+  sitios: 'lista os sites próprios, integridade e renda',
+  eventos: 'lista eventos recorrentes ativos; "evento <id> <escolha>" responde',
+  correios: 'rastreio dos envios; "correios resolver <envio> <escolha>" trata incidentes',
   note: 'anota um lembrete no diário (note <texto>)',
   theme: 'troca a cor do terminal (theme ciano|roxo|ambar|verde)',
   save: 'salva a campanha',
@@ -418,6 +425,131 @@ export class Terminal {
         if (!text) { this._err('uso: note <texto>'); res.ok = false; break; }
         this.state.addNote(text);
         this._ok('Nota salva no diário.');
+        break;
+      }
+      case 'missoes':
+      case 'missao': {
+        const m = this.state.activeMission();
+        if (!m) { this._ok('Todas as missões do M5 foram concluídas.'); break; }
+        const prog = this.state.missionProgress(m);
+        this._line('<span class="ok">' + escapeHtml(m.tag + ' · ' + m.title) + '</span>');
+        this._line('<span class="dim">contexto:</span> ' + escapeHtml(m.context));
+        this._line('<span class="dim">motivo:</span> ' + escapeHtml(m.motive));
+        this._line('<span class="dim">objetivo:</span> ' + escapeHtml(m.objective));
+        prog.steps.forEach((s, i) => {
+          this._line('  ' + (s.done ? '<span class="ok">✓</span>' : '<span class="dim">○</span>') + ' ' + escapeHtml(s.label) + ' <span class="dim">(' + escapeHtml(s.hint) + ')</span>');
+        });
+        this._line('<span class="dim">recompensa:</span> ' + escapeHtml(m.reward ? m.reward.text : '—'));
+        this._line('<span class="dim">consequência:</span> ' + escapeHtml(m.consequence || '—'));
+        break;
+      }
+      case 'sitios': {
+        const list = this.state.ownSiteList();
+        this._line('<span class="ok">SITES PRÓPRIOS</span> · reputação ' + this.state.reputation() + ' (' + escapeHtml(this.state.progressionLevel().label) + ')');
+        for (const s of list) {
+          if (!s.unlocked) { this._line('  <span class="dim">' + escapeHtml(s.name) + ' · bloqueado (reputação ' + s.unlockRep + ')</span>'); continue; }
+          const status = s.onlineNow ? 'ONLINE' : 'FORA DO AR';
+          const ups = Object.keys(s.upgrades || {});
+          this._line('  <b>' + escapeHtml(s.name) + '</b> [' + s.id + '] · ' + status + ' · integridade ' + Math.round(s.integrity) + '%' +
+            (s.downtimeLeft > 0 ? ' · queda ' + s.downtimeLeft + ' min' : '') +
+            ' · +R$ ' + s.incomePerHour + '/h' + (ups.length ? ' · melhorias: ' + escapeHtml(ups.join(', ')) : ''));
+        }
+        break;
+      }
+      case 'defesa': {
+        const sub = (a[0] || '').toLowerCase();
+        if (sub === 'resolver' || sub === 'responder') {
+          const r = this.state.resolveDefenseAlert(a[1], a[2]);
+          if (r.ok) { this._ok(r.result + ' (dano ' + r.damage + '%, queda ' + r.downtimeMin + ' min)'); if (this.actions.toast) this.actions.toast(r.result, { title: 'DEFESA' }); }
+          else { this._err('defesa: ' + r.reason); res.ok = false; }
+          break;
+        }
+        if (sub === 'comprar' || sub === 'melhorar') {
+          const r = this.state.buySiteUpgrade(a[1], a[2]);
+          if (r.ok) this._ok('Melhoria instalada: ' + r.upgrade.name + '.');
+          else { this._err('defesa: ' + r.reason); res.ok = false; }
+          break;
+        }
+        if (sub === 'recuperar') {
+          const r = this.state.restoreOwnSite(a[1]);
+          if (r.ok) this._ok('Site recuperado: integridade ' + Math.round(r.integrity) + '%' + (r.cost ? ' (R$ ' + r.cost + ')' : ' (mutirão grátis)') + '.');
+          else { this._err('defesa: ' + r.reason); res.ok = false; }
+          break;
+        }
+        if (sub === 'ativar') {
+          this.state.enableM5();
+          this._ok('Central de Segurança ativada.');
+          break;
+        }
+        this._line('<span class="ok">DEFESA</span> · reputação ' + this.state.reputation() + ' (' + escapeHtml(this.state.progressionLevel().label) + ') · resolvidos: ' + this.state.data.m5.defenseResolved);
+        const alerts = this.state.activeDefenseAlerts();
+        if (!alerts.length) this._dim('Nenhum alerta ativo. Use "sitios" para ver seus sites.');
+        for (const al of alerts) {
+          this._line('<span class="warn">!' + escapeHtml(al.title) + '</span> [' + al.id + '] · site ' + escapeHtml(al.siteId) + ' · expira em ' + Math.max(0, Math.ceil(al.expiresAt - this.state.data.time.minutes)) + ' min');
+          this._line('  <span class="dim">' + escapeHtml(al.desc) + '</span>');
+          const th = threatById(al.threatId);
+          if (th) {
+            for (const o of th.options) {
+              this._line('  · <span style="color:' + this.accent + '">' + escapeHtml(o.id) + '</span> <span class="dim">' + escapeHtml(o.label) + (o.cost ? ' (R$ ' + o.cost + ')' : '') + '</span>');
+            }
+          }
+          this._line('  <span class="dim">responder: defesa resolver ' + al.id + ' &lt;opcao&gt;</span>');
+        }
+        this._dim('Melhorias: escudo, backup, sensores · "defesa comprar <site> <melhoria>".');
+        break;
+      }
+      case 'eventos':
+      case 'ocorrencias': {
+        const sub = (a[0] || '').toLowerCase();
+        if (sub === 'responder' || sub === 'resolver') {
+          const r = this.state.resolveOccurrence(a[1], a[2]);
+          if (r.ok) { this._ok(r.result); if (this.actions.toast) this.actions.toast(r.result, { title: 'EVENTO' }); }
+          else { this._err('evento: ' + r.reason); res.ok = false; }
+          break;
+        }
+        const list = this.state.activeOccurrences();
+        if (!list.length) { this._dim('Nenhum evento recorrente ativo agora.'); break; }
+        for (const ev of list) {
+          this._line('<span class="warn">' + escapeHtml(ev.title) + '</span> [' + ev.id + '] · ' + escapeHtml(ev.kind) + ' · expira em ' + Math.max(0, Math.ceil(ev.expiresAt - this.state.data.time.minutes)) + ' min');
+          this._line('  <span class="dim">' + escapeHtml(ev.desc) + '</span>');
+          const def = occurrenceById(ev.defId);
+          if (def) {
+            for (const c of def.choices) {
+              this._line('  · <span style="color:' + this.accent + '">' + escapeHtml(c.id) + '</span> <span class="dim">' + escapeHtml(c.label) + '</span>');
+            }
+          }
+          this._line('  <span class="dim">responder: evento ' + ev.id + ' &lt;escolha&gt;</span>');
+        }
+        break;
+      }
+      case 'evento': {
+        const r = this.state.resolveOccurrence(a[0], a[1]);
+        if (r.ok) { this._ok(r.result); if (this.actions.toast) this.actions.toast(r.result, { title: 'EVENTO' }); }
+        else { this._err('evento: ' + r.reason); res.ok = false; }
+        break;
+      }
+      case 'correios': {
+        const sub = (a[0] || '').toLowerCase();
+        if (sub === 'resolver' || sub === 'incidente') {
+          const r = this.state.resolveCorreiosIncident(a[1], a[2]);
+          if (r.ok) { this._ok(r.result); if (this.actions.toast) this.actions.toast(r.result, { title: 'CORREIOS' }); }
+          else { this._err('correios: ' + r.reason); res.ok = false; }
+          break;
+        }
+        const ships = this.state.data.correios.shipments;
+        if (!ships.length) { this._dim('Nenhum envio registrado. Despache um pedido no balcão dos Correios.'); break; }
+        this._line('<span class="ok">CORREIOS</span> · rastreio fictício');
+        for (const sh of ships.slice(0, 8)) {
+          this._line('  <b>' + escapeHtml(sh.title) + '</b> [' + sh.id + '] · ' + escapeHtml(sh.status.toUpperCase()) + ' · ' + escapeHtml(sh.packagingName || sh.packaging || '') + ' · ' + sh.packs + ' pacote(s)');
+          if (sh.incident && !sh.incident.resolved) {
+            this._line('    <span class="warn">incidente: ' + escapeHtml(sh.incident.title) + '</span>');
+            const idef = incidentDefById(sh.incident.defId);
+            for (const c of idef.choices) {
+              this._line('    · <span style="color:' + this.accent + '">' + escapeHtml(c.id) + '</span> <span class="dim">' + escapeHtml(c.label) + '</span>');
+            }
+            this._line('    <span class="dim">resolver: correios resolver ' + sh.id + ' &lt;escolha&gt;</span>');
+          }
+        }
         break;
       }
       case 'theme': {

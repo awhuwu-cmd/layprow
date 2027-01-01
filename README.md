@@ -1,14 +1,16 @@
-# PROJECT BLACKLINE — M4 (bairro aberto, mãos, lojas visitáveis e rivais)
+# PROJECT BLACKLINE — M5 (operação, defesa e campanha)
 
 Simulador de vida dupla em primeira pessoa, 3D, em português brasileiro.
 Você vive **lok3s** no Apartamento 04, na Rua 9: usa o **VANTA** (sistema
 operacional fictício dentro do jogo), compra lotes de fornecedores, prepara
 pacotes, publica anúncios na sua loja, despacha nos Correios, controla o
 **calor** antes que a viatura te alcance e tenta não chamar atenção da
-**federal** enquanto apaga registros no Banco Atlas fictício. No M4 o bairro
-cresceu: dá para dirigir pelas ruas do **anel norte**, entrar no **Mercado** e
-nos **Correios**, preparar lotes com as **mãos à vista**, assistir TV, comer na
-geladeira e lidar com **rivais** que rondam a avenida.
+**federal** enquanto apaga registros no Banco Atlas fictício. O bairro do M4
+continua lá — **anel norte**, **Mercado** e **Correios** visitáveis, **mãos à
+vista**, TV, geladeira e **rivais** na avenida — e o M5 coloca a operação de
+pé: **sites próprios** que rendem sozinhos, **defesa digital fictícia**,
+**eventos recorrentes**, **Correios interativos** no balcão e uma **campanha
+de 6 capítulos** movida a reputação.
 
 > Tudo é ficção: VANTA, VETKA, rede NÓS, VAZIO, CORVINA, MERIDIANO, Banco Atlas,
 > fornecedores, contratos, valores, VPN, câmeras e "sobrecargas" são mecânicas
@@ -37,30 +39,32 @@ instalar como PWA (manifest + service worker + ícones).
 
 ### PWA e APK
 
-- **PWA:** `manifest.webmanifest`, `sw.js` (cache `blackline-m4-v0.4.0`) e `icons/`
+- **PWA:** `manifest.webmanifest`, `sw.js` (cache `blackline-m5-v0.5.0`) e `icons/`
   estão prontos e são servidos junto com o jogo.
 - **Pasta `www/` do Capacitor:**
   ```sh
   sh scripts/prepare-www.sh     # ou: npm run prepare:www
   ```
   O bit de execução não persiste neste armazenamento; use `sh`/npm em vez de `./`.
-- **APK:** o APK de depuração foi gerado na nuvem pelo GitHub Actions do repositório
+- **APK:** o APK de depuração é gerado na nuvem pelo GitHub Actions do repositório
   [`awhuwu-cmd/layprow`](https://github.com/awhuwu-cmd/layprow) e publicado em
-  [Releases — `m4-build-3`](https://github.com/awhuwu-cmd/layprow/releases/tag/m4-build-3)
-  (~6,1 MB, `project-blackline-m4-debug.apk`; o M3 continua em `m3-build-2`). Uma
-  cópia também está em `Download/project-blackline-m4-debug.apk`. O workflow está
-  em `.github/workflows/android.yml`; ele não ocupa espaço no celular e no M4
-  injeta **modo imersivo** (tela cheia, barras escondidas, recorte de câmera) na
-  `MainActivity`, além de `sensorLandscape` (o patch compilou no primeiro build).
-  Ainda **não foi instalado/testado em aparelho real**. Passo a passo, bloqueios e
-  checklist em [`docs/APK.md`](docs/APK.md).
+  [Releases do repositório](https://github.com/awhuwu-cmd/layprow/releases)
+  (workflow **Build Android APK (M5)**, tag `m5-build-*`, arquivo
+  `project-blackline-m5-debug.apk`; as builds M4/M3 anteriores continuam em
+  `m4-build-3` e `m3-build-2`). O workflow está em `.github/workflows/android.yml`;
+  ele não ocupa espaço no celular e mantém o **modo imersivo** (tela cheia, barras
+  escondidas, recorte de câmera) na `MainActivity`, além de `sensorLandscape`.
+  Ainda **não foi instalado/testado em aparelho real** nesta etapa. Passo a passo,
+  bloqueios e checklist em [`docs/APK.md`](docs/APK.md).
 
 > O agente não consegue ver a tela, ouvir o áudio nem tocar no aparelho neste
-> ambiente. O M4 foi validado por testes automáticos (ver "Testes"), não por
+> ambiente. O M5 foi validado por testes automáticos (ver "Testes"), não por
 > inspeção visual/áudio/toque em dispositivo real. Se alguma tela ou som falhar,
 > abra o console remoto (`chrome://inspect`) e envie a mensagem; `window.Blackline`
 > expõe estado, jogador, carro, mundo, interiores, rivais, mãos, feds, minimapa,
-> helpers de tela cheia/rota e `stats()`.
+> helpers de tela cheia/rota, ações M5 (`enableM5`, `spawnDefenseAlert`,
+> `spawnOccurrence`, `openEventModal`, `resolveOccurrence`, `confirmCorreiosShipment`…)
+> e `stats()`.
 
 ---
 
@@ -163,13 +167,69 @@ instalar como PWA (manifest + service worker + ícones).
   `roadnet.js`, `interiors.js`, `rivals.js`, `hands.js` e `fullscreen.js`;
   chaves de save/banco continuam `blackline` e a base M2/M3 foi preservada.
 
-### Base M2/M3 preservada
+## O que mudou no M5
+
+- **Central de Segurança e sites próprios:** o app `monitor` virou **Segurança**.
+  Ao ativar a Central (automático ao iniciar a campanha; também em Segurança ou
+  `defesa ativar`), a **Lok3s Supply** entra no ar. **Nó 04** e **Rádio Rua 9**
+  desbloqueiam com reputação 4 e 10 (ou por recompensa de missão).
+  - Renda passiva: Lok3s Supply R$ 20/h, Nó 04 R$ 14/h, Rádio Rua 9 R$ 26/h,
+    paga em minutos de jogo enquanto o site está online e com integridade > 50%.
+  - Integridade recupera 0,04/min (0,18/min com Backup). Site zerado fica
+    offline por até 60 min; **Recuperar site** custa R$ 40 (grátis se não houver
+    saldo) e devolve 75% (100% com Backup).
+  - Melhorias por site: **Escudo de tráfego** R$ 180, **Backup automático**
+    R$ 150 (também soma +10 de integridade) e **Sensores de acesso** R$ 140.
+- **Reputação (0–100):** níveis INICIANTE (0), AUTÔNOMO (6), OPERADOR (14),
+  REFERÊNCIA (26) e LENDA DA RUA 9 (40). Vem de entregas, defesas, eventos e
+  missões, e destrava sites.
+- **Defesa digital fictícia:** alertas abstratos surgem com o tempo (o primeiro
+  em +25 min, depois a cada 42–69 min; até 3 ativos, janela de 40–50 min).
+  São 5 ameaças inventadas (botnet, intrusão, vazamento, disputa digital e
+  página alterada) com 3 respostas cada (melhor, intermediária e ruim), custo
+  opcional e uma melhoria que funciona como contra-medida. Responder rende
+  reputação; ignorar ou deixar expirar causa dano, queda, perda de reputação
+  e, se a integridade zerar, site offline.
+- **Eventos recorrentes:** 10 ocorrências do bairro (blitz, fiscalização,
+  cliente, Corvina, retaliação da Corvina, fornecedor, Íris, Nara, disputa
+  digital e queda de energia) que aparecem conforme as flags da campanha
+  (primeira em +30 min, depois a cada 34–56 min; até 2 pendentes). Cada uma
+  tem escolhas com efeitos em dinheiro, calor, risco federal, reputação,
+  integridade ou flags, e uma consequência se expirar.
+- **Correios interativos:** no balcão da Quadra 2 o despacho virou um fluxo de
+  4 passos — conferir o pedido, escolher a embalagem (**Envelope discreto**
+  grátis/até 2 pacotes/proteção 35, **Caixa padrão** R$ 6/até 4/70, **Caixa
+  reforçada** R$ 14/até 6/95), preparar e selar (com ou sem luvas) e confirmar
+  o despacho com prévia real de risco. O envio entra no rastreio
+  `preparado → triagem (+5 min) → em rota (+15 min) → entregue (+25 min)`,
+  pode sofrer incidentes fictícios (extravio, avaria, atraso) e ser resolvido
+  no balcão, na Carteira, no alerta do HUD ou pelo terminal. A venda legada
+  (`shipOrder`, botão CONFERIR ENVIO da Minha Loja) continua funcionando.
+- **Campanha M5:** 6 capítulos encadeados (`m1_giro` a `m6_estavel`), cada um
+  com contexto, motivo, objetivo, passos verificáveis, recompensa em dinheiro/
+  reputação/site e consequência — visíveis no app Diário e em `missoes`.
+- **Central de alertas:** botão `▲ ALERTAS` no HUD com contador de pendências
+  (eventos, defesa e Correios) e modal com fila, respostas e resultado; o alerta
+  abre sozinho quando surge algo novo.
+- **Apps e terminal:** Segurança (sites, melhorias, alertas, histórico e
+  recuperação), Diário (missão ativa, eventos e resumo de defesa), Carteira e
+  Mensagens (incidentes dos Correios e renda dos sites), Mensagens ganham a
+  thread sintética **Central do Bairro**, Arquivos ganham `seguranca/` e
+  `correios/`, Loja e Encomendas mostram o rastreio. Terminal ganhou `sitios`,
+  `defesa`, `eventos`, `evento`, `correios`, `missoes`/`missao` e aliases.
+- **Versão:** `v0.5.0` / M5, service worker `blackline-m5-v0.5.0`, novo módulo
+  `src/data/m5.js`; o save continua `version: 3` (campos `ownSites`, `m5` e
+  `correios` normalizados em `_normalize`) e a base M2/M3/M4 foi preservada.
+
+### Base M2/M3/M4 preservada
 
 Mundo contínuo sem carregamento, porta funcional, pulo e joystick flutuante,
 encomendas com selagem, rede NÓS com feed/mercado VPN/sites rivais VAZIO,
 CORVINA e MERIDIANO, mini-game de sobrecarga, calor/procurado, ciclo dia/noite,
 chuva, áudio sintetizado, pausa, ajustes e save continuam funcionando — junto
-com os sistemas M3 (fome, fornecedores, loja, câmeras, Banco Atlas e federais).
+com os sistemas M3 (fome, fornecedores, loja, câmeras, Banco Atlas e federais)
+e M4 (bairro aberto, interiores visitáveis, mãos, rivais, TV, geladeira e tela
+cheia).
 
 ---
 
@@ -219,18 +279,20 @@ nova; `Esc` cancela; conflito troca as teclas). No carro, `Espaço` não pula e
   direito; maximize/restaure pelo botão, duplo toque/clique no título ou `Esc`.
 - Terminal (VANTA OS 1.0.0): `help`, `ls`, `cd`, `pwd`, `cat`, `tree`, `open`,
   `fornecedores`, `loja`, `cameras`, `banco`, `wallet`, `net`, `status`, `note`,
-  `theme`, `save`, `history`, `echo`, `vanta`, `man`, `exit`… (`TAB` completa,
-  `↑/↓` navega histórico).
+  `missoes`, `sitios`, `defesa`, `eventos`, `evento`, `correios`, `theme`,
+  `save`, `history`, `echo`, `vanta`, `man`, `exit`… (`TAB` completa, `↑/↓`
+  navega histórico).
 - `net`: `feed`, `mercado`, `loja`/`bairro`, `atlas`/`banco`, `vazio`,
   `corvina`, `meridiano`.
-- Apps (11 + Terminal): Arquivos, Mensagens, Carteira, **Encomendas**,
-  **Fornecedores**, **Minha Loja**, **Central de Câmeras**, Monitor, Diário,
-  Ajustes e Navegador (rede NÓS com feed, mercado, **Mercado Bairro** e
+- Apps (12 + Terminal): Arquivos, Mensagens, Carteira, **Encomendas**,
+  **Fornecedores**, **Minha Loja**, **Central de Câmeras**, **Segurança**
+  (`monitor`: sites próprios, defesa, melhorias), Diário (missão M5, eventos e
+  notas), Ajustes e Navegador (rede NÓS com feed, mercado, **Mercado Bairro** e
   **Banco Atlas**).
 
 ---
 
-## Cadeia de objetivos (M2 + M3 + M4)
+## Cadeia de objetivos (M2 + M3 + M4 + M5)
 
 O HUD mostra o objetivo atual; o Diário repete a lista. Os passos M2 continuam
 válidos (ligar o PC, ler/responder Íris, pagar aluguel, abrir a rede NÓS, sair,
@@ -254,15 +316,23 @@ o fluxo de negócio ganha:
     4 = cerco na porta do apto. Dormir/ficar no apto não prende, mas o cerco
     espera na porta.
 
-Extras M2/M3/M4: cama, sofá, **TV com 3 canais**, luz do teto, **geladeira
+No M5 a campanha própria tem 6 capítulos: preparar lote e entregar; publicar
+anúncio e despachar no balcão; resolver defesa e instalar melhoria; resolver
+3 eventos, manter integridade ≥ 60% e instalar Backup; desbloquear a Rádio Rua 9
+e resolver uma disputa digital; fechar a operação com os 3 sites, 5 eventos e
+R$ 2.500 em caixa. Os sites rendem sozinhos e os alertas do HUD continuam
+correndo mesmo fora da missão.
+
+Extras M2/M3/M4/M5: cama, sofá, **TV com 3 canais**, luz do teto, **geladeira
 grátis**, janela, computador, oficina (guincho R$ 40), lanchonete, mercado,
-EPI & Tech, Correios (com interiores visitáveis de Mercado e Correios), minimapa
-com anel norte, chuva, carros e pedestres NPC, eventos do bairro, rivais e
-preparo manual com as mãos.
+EPI & Tech, Correios (interiores visitáveis e balcão interativo), minimapa
+com anel norte, chuva, carros e pedestres NPC, eventos do bairro, rivais,
+preparo manual com as mãos, sites próprios, defesa digital fictícia e eventos
+recorrentes.
 
 ---
 
-## Sistemas M3 (base preservada no M4)
+## Sistemas M3 (base preservada no M5)
 
 ### Mundo, chunks e POIs
 - Limites M4: `x` de −176 a 176; `z` de −80,0 a 11,0 (avenida Rua 9 em |z| ≤ 7,
@@ -316,6 +386,9 @@ preparo manual com as mãos.
   abertos. Também há `npcMarket` no estado para consulta/testes.
 
 ### Correios: prévia e despacho
+- Base M2/M3 preservada pelo `shipOrder` e pelo botão CONFERIR ENVIO da loja;
+  o fluxo M5 no balcão adiciona embalagem, conferência, rastreio e incidentes
+  (veja `src/data/m5.js` e a seção M5 abaixo).
 - Taxa fixa: R$ 8 + R$ 4 por pacote. Líquido = total do pedido − taxa.
 - Risco (0–100%): sem luvas +12; câmeras de rota ativas +9 (× risco de câmera
   do evento); evento com risco de envio > 1 acrescenta `(riscoEvento − 1) × 30`;
@@ -324,7 +397,8 @@ preparo manual com as mãos.
 - `RISCO ≤ 8%` é despacho seguro. Calor sobe `round(risco × 0,5)` e risco
   federal `round(risco × 0,4)`. O despacho baixa os pacotes, credita o líquido,
   registra venda/receita e entra no histórico (últimos 12).
-- O mesmo despacho pode ser feito pelo modal do serviço Correios na rua.
+- O mesmo despacho legado pode ser feito pelo botão CONFIRMAR ENVIO da loja;
+  no balcão da rua o fluxo interativo M5 é o padrão.
 
 ### Câmeras, registros e Banco Atlas
 - `disableCamera(id)`: exige VPN ≥ 1, desliga por 120 min de jogo, marca a flag
@@ -442,32 +516,76 @@ preparo manual com as mãos.
   `.active`; `hud.setFullscreen(on)` e `computer.syncFullscreen(on)` mantêm o
   estado. O modo imersivo nativo fica no patch do workflow Android.
 
+## Sistemas M5
+
+- **Sites próprios (`OWN_SITES`):** `loja` (Lok3s Supply, R$ 20/h, rep 0),
+  `nodulo` (Nó 04, R$ 14/h, rep 4) e `radio` (Rádio Rua 9, R$ 26/h, rep 10).
+  `ownSiteList()` combina definição e estado; `siteOnline(id, now)` exige
+  desbloqueado, online, integridade > 0 e fora de queda; `buySiteUpgrade`,
+  `restoreOwnSite`, `_damageOwnSite` e `progressionLevel`/`repProgress` vivem em
+  `core/state.js`.
+- **Defesa (`DEFENSE_THREATS`):** `spawnDefenseAlert` respeita M5 ligado, site
+  desbloqueado e limite de 3 alertas ativos (o primeiro em +25 min); cada
+  ameaça tem dano, queda, recompensa de reputação, contra-medida e opções
+  `best`/`ok`/`bad`. `resolveDefenseAlert` aplica custo, dano, queda,
+  contra-medida e reputação; `_expireDefenseAlert` (via `processTime`) aplica o
+  dano cheio e −1 de reputação. Tudo é indicador abstrato — não existe ataque,
+  varredura ou técnica real.
+- **Ocorrências (`OCCURRENCES`):** elegibilidade por flags (`always`, `ownSite`,
+  `shippedOnce`, `listingCreated`, `m5ContraRival`, `orderedSupplier`,
+  `repliedIris`, `checkedFeed`); até 2 pendentes no tempo (primeira em +30 min),
+  escolhas por id ou índice, `_expireOccurrence` quando vence. Efeitos são
+  dinheiro, calor, risco federal, reputação, integridade de sites e flags.
+- **Correios M5 (`PACKAGING`, `CORREIOS_INCIDENTS`):** `checkCorreiosOrder` →
+  `setCorreiosPackaging`/`packCorreiosOrder` → `confirmCorreiosShipment`.
+  Taxa total = taxa base + taxa da embalagem; risco vem de `previewShipping`
+  com `camerasOn`, `wanted` e `coldExit` (o balcão passa `serviceShipOpts()`);
+  despacho seguro exige risco ≤ 8 e proteção ≥ 60. `processTime` avança o
+  rastreio (`_advanceCorreios`), rola incidentes por chance
+  `clamp((risco + 22 − proteção)/100, 0,03, 0,6)` e o incidente é resolvido por
+  `resolveCorreiosIncident` (reenvio, prioridade, cupom, reembolso etc.).
+- **Missões (`MISSIONS`):** `_missionStepDone` cobre flags e contadores
+  (`packedOnce`, `deliveredOnce`, `listingCreated`, `dispatchDone`, `hasUpgrade`,
+  `allSitesUnlocked`, `defenseResolved>=N`, `occResolved>=N`,
+  `siteIntegrityMax>=N`, `money>=N`, `site:<id>:unlocked`, `m5DisputeResolved`);
+  `checkMissions` paga recompensas uma única vez e encadeia os 6 capítulos.
+- **Ativação:** `state.enableM5()` é idempotente, liga `m5.enabled`, agenda
+  defesa/ocorrência e libera a Lok3s Supply; `buildGame()` chama no início da
+  campanha. Sem ativação, `processTime` não gera defesa/eventos nem renda.
+- **UI:** o botão `#eventAlert` mostra pendências; `#eventModal` lista a fila e
+  renderiza o card certo (evento, defesa ou incidente) com respostas e
+  resultados; apps Segurança/Diário/Carteira/Mensagens/Loja/Encomendas/Arquivos
+  leem o mesmo estado; `#serviceModal` dos Correios executa o fluxo de 4 passos.
+
+---
+
 ## Estrutura do projeto
 
 ```
 project-blackline/
-├── index.html            shell: canvas, menu, HUD, pausa, ajustes, VANTA, serviço, geladeira, mãos, CSS M4
+├── index.html            shell: canvas, menu, HUD, pausa, ajustes, VANTA, serviço, geladeira, mãos, alertas M5, CSS M4/M5
 ├── manifest.webmanifest  metadados PWA (paisagem, fullscreen, pt-BR, ícones)
-├── sw.js                 service worker offline (cache blackline-m4-v0.4.0)
+├── sw.js                 service worker offline (cache blackline-m5-v0.5.0)
 ├── icons/                ícones SVG/PNG do PWA
 ├── capacitor.config.json configuração Capacitor (webDir www)
 ├── vendor/babylon.js     Babylon.js 9.40.0 (UMD, Apache-2.0)
 ├── scripts/
 │   └── prepare-www.sh    monta www/ para o Capacitor (rodar com sh)
 ├── src/
-│   ├── main.js           orquestrador: boot → menu → campanha, loop, interação, M3/M4, save
+│   ├── main.js           orquestrador: boot → menu → campanha, loop, interação, M3/M4/M5, alertas e Correios
 │   ├── core/
-│   │   ├── config.js     constantes, padrões, qualidades, teclas (v0.4.0/M4)
+│   │   ├── config.js     constantes, padrões, qualidades, teclas (v0.5.0/M5)
 │   │   ├── fullscreen.js tela cheia + paisagem (null-safe, observador)
-│   │   ├── state.js      GameState v3 + migração + IndexedDB/localStorage + regras M2/M3
+│   │   ├── state.js      GameState v3 + migração + IndexedDB/localStorage + regras M2/M3/M4/M5
 │   │   ├── input.js      teclado/mouse/pointer lock + toque (inclui pulo)
-│   │   ├── audio.js      AudioEngine (Web Audio, sons M1 + M2/M4 sintetizados)
+│   │   ├── audio.js      AudioEngine (Web Audio, sons M1–M4 sintetizados)
 │   │   ├── time.js       DayNight (céu, luz, névoa, relógio, fases)
 │   │   └── ui.js         helpers de DOM, toast, fade, formatação
 │   ├── data/
 │   │   ├── roadnet.js    M4: avenida, anel norte, cruzamentos, asfalto, rota e nomes das ruas
+│   │   ├── m5.js         M5: sites próprios, reputação, melhorias, defesa, pacotes, incidentes, ocorrências e missões
 │   │   ├── m3.js         quadras, POIs, câmeras, comida, EPI, fornecedores, eventos, risco federal
-│   │   ├── fs.js         sistema de arquivos fictício (/home/lok3s)
+│   │   ├── fs.js         sistema de arquivos fictício (/home/lok3s, inclui seguranca/ e correios/)
 │   │   ├── messages.js   conversas, feed e mercado
 │   │   └── network.js    catálogo de estoque, VPN, sites rivais e pontos de entrega
 │   ├── world/
@@ -489,21 +607,21 @@ project-blackline/
 │       ├── minimap.js    minimapa semi-transparente e suavizado
 │       ├── touch.js      joystick flutuante + botões de toque
 │       ├── settings.js   painel de configurações
-│       ├── terminal.js   terminal do VANTA (lok3s@vanta, VANTA OS 1.0.0)
-│       ├── apps.js       apps do VANTA: M2/M3 + preparo manual com mãos em Encomendas
-│       └── computer.js   VANTA M4: launcher INÍCIO por grupos, dock 14 botões, janelas, badges
+│       ├── terminal.js   terminal do VANTA (lok3s@vanta, VANTA OS 1.0.0) com comandos M5
+│       ├── apps.js       apps do VANTA: M2/M3 + Segurança/Diário/Carteira/Arquivos/Loja com M5
+│       └── computer.js   VANTA M4/M5: launcher INÍCIO por grupos, dock 14 botões, janelas, badges
 ├── tests/
-│   ├── smoke.cjs         suíte headless M4 (Node + NullEngine + shim DOM)
+│   ├── smoke.cjs         suíte headless M5 (Node + NullEngine + shim DOM)
 │   └── dom-shim.cjs      DOM mínimo para testar apps/janelas sem navegador
 ├── docs/                 ARQUITETURA.md, ROADMAP.md, ASSETS.md, PERFORMANCE.md, APK.md
-├── package.json          versão 0.4.0 + scripts (teste, prepare:www, Capacitor)
+├── package.json          versão 0.5.0 + scripts (teste, prepare:www, Capacitor)
 ├── vite.config.js        configuração preparada para migração futura
 └── tsconfig.json         configuração preparada para TypeScript
 ```
 
 Observação honesta sobre a stack: o plano original previa TypeScript + Vite +
 Capacitor com build npm. Neste ambiente não há `npm`, Vite, TypeScript, JDK nem
-Android SDK. Por isso o M4 roda **sem build** (JavaScript ESM + Babylon UMD); os
+Android SDK. Por isso o M5 roda **sem build** (JavaScript ESM + Babylon UMD); os
 arquivos de configuração e o scaffold Capacitor ficam prontos para a migração.
 
 ---
@@ -540,12 +658,21 @@ base M2:
   via Encomendas, cancelamento, entrega e singleton), TV com 3 canais,
   geladeira grátis, HUD/botões de tela cheia, API de fullscreen com mock,
   VANTA redesenhado (launcher, 12 apps, dock 14) e fiação do main/HTML/workflow;
+- M5: ativação/normalização, reputação/níveis, renda passiva, integridade,
+  melhorias, recuperação, defesa (ameaças, respostas, contra-medida, custo,
+  expiração, alerta automático), ocorrências (10 eventos, elegibilidade,
+  escolhas, expiração, automático), Correios interativos (conferência,
+  embalagem, luvas, rastreio, incidentes, chance, `shipOrder` legado),
+  campanha de 6 missões, comandos/aliases do terminal, apps Segurança, Diário,
+  Mensagens (thread sintética), Carteira/Correios, Arquivos, Minha Loja e
+  Encomendas, além da fiação do main/HTML/CSS/SW/workflow;
 - render headless com apartamento, rua, interiores e rivais habilitados e descarte limpo.
 
-Último resultado: **1124 passaram, 0 falharam** (`node tests/smoke.cjs`).
+Último resultado: **1437 passaram, 0 falharam** (`node tests/smoke.cjs`).
 
 O que os testes **não** cobrem: renderização visual em GPU/WebView, aparência dos
-modelos e das novas telas do VANTA, skins/animações dos federais/rivais, layout
+modelos e das novas telas do VANTA (inclusive Segurança, Diário e modal de
+alertas M5), skins/animações dos federais/rivais, layout
 real em telas pequenas, animações CSS das mãos, modo imersivo nativo, áudio em
 aparelho físico, pointer lock, toque multitoque real, desempenho em celular e a
 instalação/execução de um APK. Isso precisa ser conferido no aparelho.
@@ -554,11 +681,11 @@ instalação/execução de um APK. Isso precisa ser conferido no aparelho.
 
 ## Limites conhecidos e próximos passos
 
-- **APK:** debug gerado pelo GitHub Actions (`m4-build-3` para o M4; `m3-build-2` para o M3); build assinado de produção ainda não; veja `docs/APK.md`.
+- **APK:** debug gerado pelo GitHub Actions (M5 em `m5-build-*`; M4 em `m4-build-3`; M3 em `m3-build-2`); build assinado de produção ainda não; veja `docs/APK.md`.
 - **Sem verificação em aparelho real** nesta etapa (visual, áudio, toque, WebView).
 - Ainda não há rotinas de NPC por horário, pathfinding completo, trânsito com
-  semáforos/faixas completos, mais interiores, facções, investigação narrativa
-  ou finais múltiplos — estão no roadmap (M5+).
+  semáforos/faixas completos, mais interiores, investigação narrativa com
+  evidências/testemunhos ou finais múltiplos — estão no roadmap (M6+).
 - O áudio é 100% sintetizado; não há arquivos de música ou efeitos gravados.
 - O código continua em JavaScript ESM sem bundler; TypeScript/Vite permanecem
   preparados para uma migração futura.

@@ -1,6 +1,7 @@
-// PROJECT BLACKLINE — orquestrador M4 (bairro aberto: anel norte, interiores, rivais, mãos e tela cheia).
+// PROJECT BLACKLINE — orquestrador M5 (bairro aberto + campanha, sites próprios, defesa, eventos e Correios interativos).
 // Fluxo: boot → menu → campanha (apartamento + avenida sem carregamento, VANTA, carro, encomendas,
-// fome/mercado, fornecedores→loja→Correios, calor/polícia, risco federal, Banco Atlas e vida de bairro) → pausa/ajustes.
+// fome/mercado, fornecedores→loja→Correios interativos, calor/polícia, risco federal, Banco Atlas,
+// sites próprios com defesa digital, eventos recorrentes e missões) → pausa/ajustes.
 import { APP, QUALITY, loadSettings, saveSettings, prettyKey } from './core/config.js';
 import { GameState, defaultState } from './core/state.js';
 import { Input } from './core/input.js';
@@ -29,6 +30,9 @@ import { Computer } from './ui/computer.js';
 import { getHandsUI } from './ui/hands.js';
 import { toggleFullscreen, enterFullscreen, onFullscreenChange, fullscreenSupported, isFullscreen } from './core/fullscreen.js';
 import { POIS, FOOD_ITEMS, GEAR_ITEMS, CAMERAS, MARKET_EVENTS } from './data/m3.js';
+import {
+  OWN_SITES, PACKAGING, threatById, occurrenceById, incidentDefById, packagingById
+} from './data/m5.js';
 
 const canvas = $('#renderCanvas');
 // O apartamento 04 fica embutido no mundo em z = -15.25; não há troca de cena nem carregamento.
@@ -49,6 +53,8 @@ let minimapClock = 0;
 let menu = null, hud = null, touch = null, settingsUI = null;
 let serviceOpen = false, servicePoi = null;
 let fridgeOpen = false;
+let eventOpen = false, eventSel = null, lastEventResult = '';
+let alertCacheKey = '';
 let lastFedStage = 0;
 let hungerWarned = false;
 let allInteractables = [];
@@ -91,7 +97,7 @@ function refreshTouchVisibility() {
   const active = isTouchActive();
   input.touchMode = active;
   input.wantLock = !active;
-  const visible = mode === 'playing' && active && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !serviceOpen && !fridgeOpen;
+  const visible = mode === 'playing' && active && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !serviceOpen && !fridgeOpen && !eventOpen;
   if (touch) {
     touch.setVisible(visible);
     touch.setActive(visible);
@@ -188,6 +194,7 @@ function pauseGame() {
   if (computer && computer.isOpen) return;
   if (serviceOpen) return;
   if (fridgeOpen) return;
+  if (eventOpen) return;
   if (settingsUI && settingsUI.isOpen()) return;
   mode = 'paused';
   input.enable(false);
@@ -276,6 +283,8 @@ async function saveGame(manual, quiet) {
 
 function buildGame(loaded) {
   state = loaded || new GameState(defaultState());
+  // M5: a campanha sempre roda com sites próprios, eventos, missões e Correios interativos ativos.
+  try { state.enableM5(); } catch (e) { console.error('[BLACKLINE] M5:', e); }
   const q = QUALITY[settings.graphics.quality] || QUALITY.medio;
   const useShadows = settings.graphics.shadows !== false && q.shadows;
   const low = settings.graphics.quality === 'baixo';
@@ -484,9 +493,12 @@ function cleanupGame() {
   player = null; dayNight = null; state = null; police = null; allInteractables = [];
   crowd = null; feds = null; interiors = null; rivals = null; hands = null;
   serviceOpen = false; servicePoi = null; fridgeOpen = false;
+  eventOpen = false; eventSel = null; lastEventResult = ''; alertCacheKey = '';
   show('#computer', false);
   show('#serviceModal', false);
   show('#fridgeModal', false);
+  show('#eventModal', false);
+  show('#eventAlert', false);
   show('#minimapBox', false);
   if (hud) hud.show(false);
 }
@@ -559,6 +571,7 @@ async function startCampaign(kind) {
   }
 
   busy = false;
+  syncEventAlert();
   if (!input.touchMode) input.requestLock();
   await sleep(140);
   await fade(false);
@@ -697,6 +710,45 @@ function announceTimeEvents(res) {
     }
     lastFedStage = stage;
   }
+
+  // ---- M5: defesa dos sites, eventos recorrentes, Correios e renda passiva ----
+  let autoTarget = null;
+  if (res.defenseSpawned && res.defenseSpawned.length) {
+    const al = res.defenseSpawned[0];
+    if (audioReady) { try { audio.alertHeat(2); } catch (e) { /* ignora */ } }
+    const siteDef = OWN_SITES.find(s => s.id === al.siteId);
+    toast('Alerta de defesa: ' + al.title + ' em ' + (siteDef ? siteDef.name : al.siteId) + '. Responda antes que o alerta expire.', { title: 'SEGURANÇA', kind: 'bad', ms: 6400 });
+    autoTarget = autoTarget || { kind: 'defense', id: al.id };
+  }
+  if (res.defenseExpired && res.defenseExpired.length) {
+    const al = res.defenseExpired[0];
+    toast(res.defenseExpired.length + ' alerta(s) de defesa expiraram sem resposta (ex.: ' + al.title + '). Integridade e reputação em risco.', { title: 'SEGURANÇA', kind: 'bad', ms: 6200 });
+  }
+  if (res.occurrencesSpawned && res.occurrencesSpawned.length) {
+    const ev = res.occurrencesSpawned[0];
+    toast('Evento no bairro: ' + ev.title + '. ' + ev.desc, { title: 'ALERTA DO BAIRRO', ms: 6400 });
+    autoTarget = autoTarget || { kind: 'occurrence', id: ev.id };
+  }
+  if (res.occurrencesExpired && res.occurrencesExpired.length) {
+    const ev = res.occurrencesExpired[0];
+    toast(res.occurrencesExpired.length + ' evento(s) venceram sem resposta (ex.: ' + ev.title + '). ' + (ev.result || ''), { title: 'ALERTA DO BAIRRO', kind: 'warn', ms: 6200 });
+  }
+  for (const up of res.correiosUpdates || []) {
+    if (up.type === 'incident') {
+      if (audioReady) { try { audio.error(); } catch (e) { /* ignora */ } }
+      toast('Incidente nos Correios: ' + up.title + '. Resolva pelo balcão, pela Carteira ou pelo alerta.', { title: 'CORREIOS', kind: 'bad', ms: 6400 });
+      autoTarget = autoTarget || { kind: 'incident', id: up.shipmentId };
+    } else if (up.type === 'delivered') {
+      if (audioReady) { try { audio.delivery(); } catch (e) { /* ignora */ } }
+      toast('Envio entregue: ' + up.title + '. Reputação +1.', { title: 'CORREIOS', ms: 4800 });
+    }
+  }
+  syncEventAlert();
+  if (eventOpen) {
+    renderEventModal();
+  } else if (autoTarget && !busy && !serviceOpen && !fridgeOpen && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen())) {
+    openEventModal(autoTarget.kind, autoTarget.id);
+  }
 }
 
 function handleFederalRaid() {
@@ -766,7 +818,7 @@ function runSystems(dt, nowMs, inComputer) {
 
   // viatura: patrulha e perseguição (com o VANTA aberto ou em serviço o jogador está "dentro"; a viatura não entra)
   const playerRegionNow = player ? regionOf(player.x, player.z) : 'street';
-  const playerIndoor = !!player && (serviceOpen || fridgeOpen || isInteriorRegion(playerRegionNow));
+  const playerIndoor = !!player && (serviceOpen || fridgeOpen || eventOpen || isInteriorRegion(playerRegionNow));
   if (!inComputer && police && player) {
     const indoor = playerIndoor;
     const vx = player.mode === 'drive' && vehicle ? Math.sin(vehicle.yaw) * vehicle.speed : (player.vx || 0);
@@ -779,7 +831,7 @@ function runSystems(dt, nowMs, inComputer) {
   }
 
   // M3: federais (observam, perseguem ou cercam a porta; nunca capturam dentro de casa/lojas)
-  if (!inComputer && !serviceOpen && !fridgeOpen && feds && player) {
+  if (!inComputer && !serviceOpen && !fridgeOpen && !eventOpen && feds && player) {
     const indoor = playerIndoor;
     const fr = feds.update(dt, { px: player.x, pz: player.z, stage: state.fedStage(), indoor, now: nowMs / 1000 });
     if (fr && fr.caught) handleFederalRaid();
@@ -829,7 +881,7 @@ function currentColliders(includeVehicle) {
 }
 
 function openComputer() {
-  if (!computer || computer.isOpen || mode !== 'playing' || busy) return;
+  if (!computer || computer.isOpen || mode !== 'playing' || busy || eventOpen) return;
   const first = !state.flag('computerOpened');
   state.setFlag('computerOpened', true);
   computer.open();
@@ -926,6 +978,296 @@ function restOnSofa() {
   announceTimeEvents(state.processTime(dayNight.minutes));
   if (audioReady) audio.uiClick();
   toast('Você descansou no sofá por ' + r.minutes + ' min de jogo. Calor ' + Math.round(r.heat) + '% · saciedade ' + Math.round(r.hunger) + '%.', { title: 'APARTAMENTO 04', ms: 5200 });
+}
+
+// ---------- M5: central de alertas (eventos do bairro, defesa dos sites e incidentes dos Correios) ----------
+function m5PendingCount() {
+  if (!state || !state.data.m5 || !state.data.m5.enabled) return 0;
+  return state.activeOccurrences().length + state.activeDefenseAlerts().length + state.pendingCorreiosIncidents().length;
+}
+
+function syncEventAlert() {
+  const btn = $('#eventAlert');
+  if (!btn) return;
+  if (!state || !state.data.m5 || !state.data.m5.enabled) {
+    if (alertCacheKey !== 'off') { alertCacheKey = 'off'; show(btn, false); }
+    return;
+  }
+  const n = m5PendingCount();
+  const key = String(n);
+  if (key === alertCacheKey) return;
+  alertCacheKey = key;
+  show(btn, true);
+  const badge = $('#eventAlertCount');
+  if (badge) badge.textContent = String(n);
+  btn.classList.toggle('has', n > 0);
+  btn.classList.toggle('hot', n >= 3);
+  btn.title = n > 0 ? n + ' alerta(s) aguardando resposta' : 'Central de alertas do bairro';
+  btn.setAttribute('aria-label', btn.title);
+}
+
+function eventItemExists(kind, id) {
+  if (!state || !kind || !id) return false;
+  if (kind === 'occurrence') return state.activeOccurrences().some(o => o.id === id);
+  if (kind === 'defense') return state.activeDefenseAlerts().some(a => a.id === id);
+  if (kind === 'incident') return state.pendingCorreiosIncidents().some(sh => sh.id === id);
+  return false;
+}
+
+function nextEventItem() {
+  if (!state) return null;
+  const occ = state.activeOccurrences()[0];
+  if (occ) return { kind: 'occurrence', id: occ.id };
+  const inc = state.pendingCorreiosIncidents()[0];
+  if (inc) return { kind: 'incident', id: inc.id };
+  const al = state.activeDefenseAlerts()[0];
+  if (al) return { kind: 'defense', id: al.id };
+  return null;
+}
+
+function evButton(label, cls, onClick, disabled) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'btn-line ' + (cls || '');
+  b.textContent = label;
+  if (disabled) b.disabled = true;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function evAudio(name) {
+  if (!audioReady) return;
+  try { if (typeof audio[name] === 'function') audio[name](); } catch (e) { /* ignora */ }
+}
+
+function renderEventModal() {
+  const body = $('#eventBody');
+  if (!body || !state) return;
+  const h = escapeHtml;
+  const d = state.data;
+  let kind = eventSel && eventSel.kind;
+  let id = eventSel && eventSel.id;
+  if (!kind || !eventItemExists(kind, id)) {
+    const nx = nextEventItem();
+    if (nx) { kind = nx.kind; id = nx.id; eventSel = nx; }
+    else { eventSel = null; kind = null; id = null; }
+  }
+  const titleEl = $('#eventTitle');
+  const pending = m5PendingCount();
+  if (titleEl) titleEl.innerHTML = 'ALERTAS DO BAIRRO<small>' + pending + ' aguardando resposta · responder é opcional, mas o tempo corre</small>';
+  body.innerHTML = '';
+
+  const note = (txt, cls) => {
+    const e = document.createElement('div');
+    e.className = 'svc-note ' + (cls || '');
+    e.textContent = txt;
+    body.appendChild(e);
+    return e;
+  };
+  if (lastEventResult) {
+    const res = document.createElement('div');
+    res.className = 'event-result';
+    res.textContent = lastEventResult;
+    body.appendChild(res);
+  }
+
+  // fila de pendências (eventos, defesa e Correios)
+  const queue = [];
+  for (const o of state.activeOccurrences()) queue.push({ kind: 'occurrence', id: o.id, label: 'Evento · ' + o.title, cls: 'q-occ' });
+  for (const al of state.activeDefenseAlerts()) queue.push({ kind: 'defense', id: al.id, label: 'Defesa · ' + al.title, cls: 'q-def' });
+  for (const sh of state.pendingCorreiosIncidents()) queue.push({ kind: 'incident', id: sh.id, label: 'Correios · ' + (sh.incident ? sh.incident.title : sh.title), cls: 'q-cor' });
+  if (queue.length) {
+    const tabs = document.createElement('div');
+    tabs.className = 'event-queue';
+    for (const q of queue) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn-line event-tab ' + q.cls + (q.kind === kind && q.id === id ? ' on' : '');
+      b.textContent = q.label;
+      b.dataset.kind = q.kind; b.dataset.id = q.id;
+      b.addEventListener('click', () => {
+        evAudio('uiClick');
+        eventSel = { kind: q.kind, id: q.id };
+        lastEventResult = '';
+        renderEventModal();
+      });
+      tabs.appendChild(b);
+    }
+    body.appendChild(tabs);
+  }
+
+  if (!kind) {
+    const empty = document.createElement('div');
+    empty.className = 'svc-card event-empty';
+    empty.innerHTML = '<b>Nada pendente agora.</b><small>Eventos do bairro, alertas de defesa dos sites e incidentes dos Correios aparecem aqui e no botão de alerta do HUD.</small>';
+    body.appendChild(empty);
+    return;
+  }
+
+  if (kind === 'occurrence') {
+    const occ = state.activeOccurrences().find(o => o.id === id);
+    const def = occ ? occurrenceById(occ.defId) : null;
+    if (!occ || !def) { eventSel = null; renderEventModal(); return; }
+    const left = Math.max(0, Math.ceil(occ.expiresAt - d.time.minutes));
+    const card = document.createElement('div');
+    card.className = 'event-card active kind-' + occ.kind;
+    card.dataset.occurrence = occ.id;
+    card.innerHTML = '<div class="event-head"><b>' + h(occ.title) + '</b><small>' + h(occ.kind) + ' · expira em ' + left + ' min</small></div>' +
+      '<p>' + h(occ.desc) + '</p>';
+    for (const c of def.choices) {
+      const b = evButton(c.label, 'event-choice', () => {
+        const r = state.resolveOccurrence(occ.id, c.id);
+        if (r.ok) {
+          evAudio('confirm');
+          lastEventResult = r.result;
+          toast(r.result, { title: 'EVENTO · ' + occ.title });
+        } else {
+          evAudio('error');
+          toast('Evento: ' + r.reason + '.', { title: 'ALERTA DO BAIRRO', kind: 'bad' });
+        }
+        syncEventAlert();
+        renderEventModal();
+      }, false);
+      b.dataset.choice = c.id;
+      b.title = c.desc || '';
+      card.appendChild(b);
+      const s = document.createElement('small');
+      s.className = 'event-choice-desc';
+      s.textContent = c.desc || '';
+      card.appendChild(s);
+    }
+    const exp = document.createElement('small');
+    exp.className = 'event-expire';
+    exp.textContent = 'Se o tempo acabar sem resposta: ' + (def.expire ? def.expire.text : 'o evento passa e cobra o preço.');
+    card.appendChild(exp);
+    body.appendChild(card);
+    return;
+  }
+
+  if (kind === 'defense') {
+    const al = state.activeDefenseAlerts().find(a => a.id === id);
+    const threat = al ? threatById(al.threatId) : null;
+    if (!al || !threat) { eventSel = null; renderEventModal(); return; }
+    const siteDef = OWN_SITES.find(s => s.id === al.siteId);
+    const siteSt = d.ownSites[al.siteId] || {};
+    const left = Math.max(0, Math.ceil(al.expiresAt - d.time.minutes));
+    const card = document.createElement('div');
+    card.className = 'sec-alert sev-' + (al.severity || 1);
+    card.dataset.alert = al.id;
+    card.innerHTML = '<div class="sec-alert-head"><b>' + h(al.title) + '</b><small>' + h(siteDef ? siteDef.name : al.siteId) + ' · integridade ' +
+      Math.round(siteSt.integrity == null ? 100 : siteSt.integrity) + '% · expira em ' + left + ' min</small></div>' +
+      '<div class="sec-alert-desc">' + h(al.desc) + '</div>';
+    const opts = document.createElement('div');
+    opts.className = 'sec-options';
+    const hasCounter = !!(siteSt.upgrades && siteSt.upgrades[threat.counter]);
+    for (const opt of threat.options) {
+      const wrap = document.createElement('div');
+      wrap.className = 'sec-opt-wrap';
+      const costTxt = opt.cost ? ' · R$ ' + opt.cost : '';
+      const b = evButton(opt.label + costTxt, 'sec-opt', () => {
+        const r = state.resolveDefenseAlert(al.id, opt.id);
+        if (r.ok) {
+          evAudio(r.grade === 'best' ? 'confirm' : r.grade === 'ok' ? 'uiClick' : 'error');
+          lastEventResult = r.result + ' (dano ' + r.damage + '%, queda ' + r.downtimeMin + ' min' + (r.rep ? ', rep ' + (r.rep > 0 ? '+' : '') + r.rep : '') + ')';
+          toast(lastEventResult, { title: 'DEFESA', kind: r.grade === 'bad' ? 'bad' : undefined });
+        } else {
+          evAudio('error');
+          toast('Defesa: ' + r.reason + '.', { title: 'SEGURANÇA', kind: 'bad' });
+        }
+        syncEventAlert();
+        renderEventModal();
+      }, !!(opt.cost && d.player.money < opt.cost));
+      b.dataset.option = opt.id;
+      b.title = opt.desc || '';
+      const s = document.createElement('small');
+      s.textContent = opt.desc || '';
+      wrap.appendChild(b); wrap.appendChild(s);
+      opts.appendChild(wrap);
+    }
+    card.appendChild(opts);
+    const hint = document.createElement('small');
+    hint.className = 'event-expire';
+    hint.textContent = hasCounter
+      ? 'Melhoria ativa (' + threat.counter + '): a melhor resposta reduz muito o dano e evita a queda.'
+      : 'Sem a melhoria ' + threat.counter + ', até a melhor resposta sofre parte do dano. Se o alerta expirar: ' + threat.expireText;
+    card.appendChild(hint);
+    body.appendChild(card);
+    return;
+  }
+
+  if (kind === 'incident') {
+    const sh = state.data.correios.shipments.find(x => x.id === id);
+    const inc = sh && sh.incident && !sh.incident.resolved ? sh.incident : null;
+    const def = inc ? incidentDefById(inc.defId) : null;
+    if (!sh || !inc || !def) { eventSel = null; renderEventModal(); return; }
+    const card = document.createElement('div');
+    card.className = 'event-card active kind-correios';
+    card.innerHTML = '<div class="event-head"><b>' + h(inc.title) + '</b><small>' + h(sh.title) + ' · ' + h(sh.buyer) + ' · ' + sh.packs + ' pacote(s)</small></div>' +
+      '<p>' + h(inc.desc) + '</p>';
+    for (const ch of def.choices) {
+      const costTxt = ch.money ? ' · ' + (ch.money < 0 ? '−' : '+') + formatMoney(Math.abs(ch.money)) : '';
+      const b = evButton(ch.label + costTxt, 'event-choice', () => {
+        const r = state.resolveCorreiosIncident(sh.id, ch.id);
+        if (r.ok) {
+          evAudio(r.outcome === 'resolvido' ? 'confirm' : 'error');
+          lastEventResult = r.result;
+          toast(r.result, { title: 'CORREIOS', kind: r.outcome === 'resolvido' ? undefined : 'bad' });
+        } else {
+          evAudio('error');
+          toast('Correios: ' + r.reason + '.', { title: 'CORREIOS', kind: 'bad' });
+        }
+        syncEventAlert();
+        renderEventModal();
+      }, false);
+      b.title = ch.desc || '';
+      card.appendChild(b);
+      const s = document.createElement('small');
+      s.className = 'event-choice-desc';
+      s.textContent = ch.desc || '';
+      card.appendChild(s);
+    }
+    body.appendChild(card);
+    return;
+  }
+}
+
+function openEventModal(kind, id) {
+  if (!state || mode !== 'playing' || busy) return;
+  if (!state.data.m5 || !state.data.m5.enabled) state.enableM5();
+  if (!eventItemExists(kind, id)) {
+    const nx = nextEventItem();
+    if (!nx) {
+      toast('Nenhum alerta pendente agora.', { title: 'ALERTAS DO BAIRRO' });
+      return;
+    }
+    kind = nx.kind; id = nx.id;
+  }
+  eventOpen = true;
+  eventSel = { kind, id };
+  lastEventResult = '';
+  input.enable(false);
+  input.releaseLock();
+  if (touch) { touch.resetRun(); touch.resetStick(); }
+  if (audioReady) { try { audio.uiClick(); } catch (e) { /* ignora */ } }
+  show('#eventModal', true);
+  renderEventModal();
+  refreshTouchVisibility();
+}
+
+function closeEventModal() {
+  if (!eventOpen) return;
+  eventOpen = false;
+  eventSel = null;
+  lastEventResult = '';
+  show('#eventModal', false);
+  if (mode === 'playing' && !busy) {
+    if (!(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !fridgeOpen && !serviceOpen) {
+      input.enable(true);
+      if (!input.touchMode) input.requestLock();
+    }
+  }
+  syncEventAlert();
+  refreshTouchVisibility();
 }
 
 // ---------- M3: modal de serviços (mercado, lanchonete, EPI & Tech, Correios, oficina) ----------
@@ -1027,42 +1369,201 @@ function renderService() {
   }
 
   if (poi.kind === 'correios') {
-    note('Correios fictícios: embalam e despacham os pedidos da sua loja · luvas: ' + (d.gear.gloves ? 'sim' : 'não') +
-      ' · câmeras de rota: ' + state.camerasOnCount() + ' ligada(s) · pacotes em estoque: ' + d.stock.pacotes, 'gold');
+    if (!d.m5.enabled) {
+      note('Correios do bairro: ative a Central de Segurança para despachar pedidos com conferência, embalagem, luvas e rastreio.', 'gold');
+      body.appendChild(svcButton('ATIVAR CENTRAL DE SEGURANÇA', 'gold', () => {
+        state.enableM5();
+        if (audioReady) { try { audio.confirm(); } catch (e) { /* ignora */ } }
+        syncEventAlert();
+        renderService();
+      }, false));
+      return;
+    }
+    const A = (name) => { if (audioReady) { try { if (typeof audio[name] === 'function') audio[name](); } catch (e) { /* ignora */ } } };
+    note('Correios do bairro · Quadra 2 · fictício · pacotes em estoque: ' + d.stock.pacotes + ' · luvas: ' + (d.gear.gloves ? 'sim' : 'não') +
+      ' · câmeras de rota: ' + state.camerasOnCount() + ' ligada(s) · calor ' + Math.round(d.heat || 0) + '% · federal ' + Math.round(d.fedRisk || 0) + '%', 'gold');
+    note('Taxa total = taxa dos Correios + taxa da embalagem. Embalagem mais protegida reduz o risco de incidente. Sem luvas, a triagem registra risco extra.');
+
+    // ---- incidentes pendentes ----
+    const incidents = state.pendingCorreiosIncidents();
+    if (incidents.length) {
+      const ih = document.createElement('div');
+      ih.className = 'order-h';
+      ih.textContent = 'INCIDENTES PENDENTES (' + incidents.length + ')';
+      body.appendChild(ih);
+      for (const sh of incidents) {
+        const inc = sh.incident;
+        const def = incidentDefById(inc.defId);
+        const c = card('<div class="svc-head"><b>' + h(inc.title) + '</b><span class="price">' + h(sh.title) + '</span></div><small>' + h(inc.desc) + '</small>');
+        for (const ch of def.choices) {
+          const costTxt = ch.money ? ' · ' + (ch.money < 0 ? '−' : '+') + formatMoney(Math.abs(ch.money)) : '';
+          const cb = svcButton(ch.label + costTxt, ch.outcome === 'perdido' ? 'gold' : '', () => {
+            const r = state.resolveCorreiosIncident(sh.id, ch.id);
+            if (r.ok) {
+              A(r.outcome === 'resolvido' ? 'confirm' : 'error');
+              toast(r.result, { title: 'CORREIOS', kind: r.outcome === 'resolvido' ? undefined : 'bad' });
+            } else {
+              A('error');
+              toast('Correios: ' + r.reason + '.', { title: 'CORREIOS', kind: 'bad' });
+            }
+            syncEventAlert();
+            renderService();
+          }, false);
+          cb.title = ch.desc || '';
+          c.appendChild(cb);
+        }
+        body.appendChild(c);
+      }
+    }
+
+    // ---- rastreio dos envios ----
+    const ships = (d.correios && d.correios.shipments) || [];
+    if (ships.length) {
+      const th = document.createElement('div');
+      th.className = 'order-h';
+      th.innerHTML = 'RASTREIO DOS ENVIOS <span>preparado → triagem → em rota → entregue</span>';
+      body.appendChild(th);
+      for (const sh of ships.slice(0, 6)) {
+        const stLabel = sh.status === 'entregue' ? 'ENTREGUE' : sh.status === 'perdido' ? 'PERDIDO' : sh.status === 'incidente' ? 'INCIDENTE' : String(sh.status || '').toUpperCase();
+        const lastH = sh.history && sh.history.length ? sh.history[sh.history.length - 1] : null;
+        const c = card('<div class="svc-head"><b>' + h(sh.title) + ' · ' + h(sh.buyer) + '</b><span class="price">' + h(stLabel) + '</span></div>' +
+          '<small>' + h(sh.packagingName || sh.packaging || '') + ' · ' + sh.packs + ' pacote(s) · taxa ' + h(formatMoney(sh.fee || 0)) +
+          ' · líquido ' + h(formatMoney(sh.payout || 0)) + ' · ' + (sh.usedGloves ? 'luvas' : 'sem luvas') + '</small>' +
+          '<small>último registro: ' + h(lastH ? (lastH.stage + (lastH.text ? ' — ' + lastH.text : '')) : (sh.status || '')) + '</small>');
+        if (sh.incident && !sh.incident.resolved) {
+          const w = document.createElement('div');
+          w.className = 'svc-risk danger';
+          w.textContent = 'Incidente pendente: ' + sh.incident.title + ' — resolva acima, na Carteira ou no alerta do HUD.';
+          c.appendChild(w);
+        }
+        body.appendChild(c);
+      }
+    }
+
+    // ---- pedidos abertos: fluxo interativo em 4 passos ----
     const open = state.openStoreOrders();
+    const oh = document.createElement('div');
+    oh.className = 'order-h';
+    oh.innerHTML = 'PEDIDOS PARA DESPACHAR <span>' + open.length + ' aberto(s) · ' + d.stock.pacotes + ' pacote(s) em estoque</span>';
+    body.appendChild(oh);
     if (!open.length) {
       note('Nenhum pedido aberto agora. Publique anúncios no app Minha Loja (VANTA) e espere os pedidos chegarem com o tempo.');
     }
+    const draft = d.correios && d.correios.draft;
     for (const o of open.slice(0, 4)) {
-      const p = state.previewShipping(o.id, serviceShipOpts());
       const left = Math.max(0, Math.ceil(o.expiresAt - d.time.minutes));
+      const isDraft = !!(draft && draft.orderId === o.id && draft.checked);
       const c = card('<div class="svc-head"><b>' + h(o.buyer) + ' · ' + h(o.title) + '</b><span class="price">' + h(formatMoney(o.total)) + '</span></div>' +
         '<small>' + o.packs + ' pacote(s) · expira em ' + left + ' min de jogo</small>');
-      if (!p.ok) {
-        const w = document.createElement('div'); w.className = 'svc-risk danger'; w.textContent = 'Envio indisponível: ' + p.reason;
-        c.appendChild(w);
+
+      if (!isDraft) {
+        c.appendChild(svcButton('1 · CONFERIR PEDIDO', 'gold', () => {
+          const r = state.checkCorreiosOrder(o.id);
+          if (r.ok) {
+            A('uiClick');
+            toast('Pedido conferido: ' + o.title + '. Escolha a embalagem.', { title: 'CORREIOS' });
+          } else {
+            A('error');
+            const rowsTxt = r.rows ? ' — ' + r.rows.map(x => (x.ok ? '✓ ' : '✗ ') + x.label).join(' · ') : '';
+            toast('Conferência: ' + r.reason + rowsTxt + '.', { title: 'CORREIOS', kind: 'bad', ms: 6200 });
+          }
+          renderService();
+        }, false));
+        body.appendChild(c);
         continue;
       }
-      const rows = p.rows.length ? p.rows.map(r => '<div class="ship-row"><span>' + h(r.label) + '</span><b>+' + r.weight + '</b></div>').join('')
-        : '<div class="ship-row"><span>Nenhum fator de risco ativo</span><b>0</b></div>';
-      const info = document.createElement('div');
-      info.innerHTML = '<small>Pagamento ' + h(formatMoney(p.payout)) + ' (pedido ' + h(formatMoney(p.total)) + ' − taxa ' + h(formatMoney(p.fee)) + ')</small>' + rows +
-        '<div class="ship-risk ' + (p.safe ? 'safe' : 'danger') + '">RISCO ' + p.risk + '% · ' + (p.safe ? 'DESPACHO SEGURO' : 'DESPACHO ARRISCADO') + '</div>' +
-        '<small>Calor +' + p.riskHeat + ' · risco federal +' + p.riskFed + '</small>';
-      c.appendChild(info);
-      c.appendChild(svcButton('CONFIRMAR ENVIO · ' + formatMoney(p.payout), 'gold', () => {
-        const r = state.shipOrder(o.id, serviceShipOpts());
-        if (r.ok) {
-          if (audioReady) { try { audio.cash(); audio.packDone(); } catch (e) { /* ignora */ } }
-          toast('Pedido despachado para ' + r.buyer + ': +' + formatMoney(r.payout) + ' (risco ' + r.risk + '%).', { title: 'CORREIOS' });
+
+      // checklist do pedido
+      const packsOk = d.stock.pacotes >= o.packs;
+      const gloves = !!d.gear.gloves;
+      const chkBox = document.createElement('div');
+      chkBox.className = 'ship-preview';
+      chkBox.innerHTML =
+        '<div class="ship-row"><span>Pacotes em estoque</span><b>' + (packsOk ? '✓ ' : '✗ ') + d.stock.pacotes + ' / ' + o.packs + '</b></div>' +
+        '<div class="ship-row"><span>Luvas no manuseio</span><b>' + (gloves ? '✓ em uso' : '✗ sem luvas') + '</b></div>' +
+        '<div class="ship-row"><span>Prazo do pedido</span><b>' + (left > 0 ? '✓ ' + left + ' min' : '✗ expirado') + '</b></div>';
+      c.appendChild(chkBox);
+
+      // passo 2: embalagem
+      const pkLabel = document.createElement('small');
+      pkLabel.innerHTML = '<b>2 · Escolha a embalagem</b>';
+      c.appendChild(pkLabel);
+      const pkRow = document.createElement('div');
+      pkRow.className = 'order-actions';
+      for (const p of PACKAGING) {
+        const fits = p.maxPacks >= o.packs;
+        const selected = draft.packagingId === p.id;
+        const pb = svcButton((selected ? '● ' : '○ ') + p.name + ' · ' + (p.fee ? formatMoney(p.fee) : 'grátis') + ' · até ' + p.maxPacks + ' pct', 'sec-pkg' + (selected ? ' on' : ''), () => {
+          const r = state.setCorreiosPackaging(p.id);
+          if (r.ok) A('uiClick');
+          else { A('error'); toast('Embalagem: ' + r.reason + '.', { title: 'CORREIOS', kind: 'bad' }); }
+          renderService();
+        }, !fits);
+        pb.dataset.packaging = p.id;
+        pb.title = p.desc + ' · proteção ' + p.protection;
+        pkRow.appendChild(pb);
+      }
+      c.appendChild(pkRow);
+      const curPack = packagingById(draft.packagingId);
+      const pkDesc = document.createElement('small');
+      pkDesc.textContent = curPack.name + ': ' + curPack.desc + ' · proteção ' + curPack.protection + ' · taxa da embalagem ' + formatMoney(curPack.fee) + '.';
+      c.appendChild(pkDesc);
+
+      // passo 3: preparar e selar
+      if (!draft.packed) {
+        c.appendChild(svcButton('3 · PREPARAR E SELAR' + (gloves ? ' COM LUVAS' : ' SEM LUVAS'), 'gold', () => {
+          const r = state.packCorreiosOrder(o.id, { packagingId: curPack.id, useGloves: gloves });
+          if (r.ok) {
+            A('packDone');
+            toast(r.bareHands ? 'Pacote selado sem luvas: risco extra na triagem.' : 'Pacote selado com luvas. Pronto para despachar.', { title: 'CORREIOS', kind: r.bareHands ? 'warn' : undefined });
+          } else {
+            A('error');
+            toast('Preparo: ' + r.reason + '.', { title: 'CORREIOS', kind: 'bad' });
+          }
+          renderService();
+        }, !packsOk));
+      } else {
+        // passo 4: prévia de risco + confirmar despacho
+        const p = state.previewShipping(o.id, serviceShipOpts());
+        const info = document.createElement('div');
+        info.className = 'ship-preview';
+        let net = 0;
+        if (!p.ok) {
+          info.innerHTML = '<small>Envio indisponível: ' + h(p.reason) + '</small>';
         } else {
-          if (audioReady) audio.error();
-          toast('Envio recusado: ' + r.reason + '.', { title: 'CORREIOS', kind: 'bad' });
+          const rows = p.rows.length ? p.rows.map(r => '<div class="ship-row"><span>' + h(r.label) + '</span><b>+' + r.weight + '</b></div>').join('')
+            : '<div class="ship-row"><span>Nenhum fator de risco ativo</span><b>0</b></div>';
+          const totalFee = p.fee + curPack.fee;
+          net = Math.max(0, o.total - totalFee);
+          const safeAll = p.safe && curPack.protection >= 60;
+          info.innerHTML =
+            '<small><b>4 · Despacho</b> · ' + h(curPack.name) + ' · ' + (draft.usedGloves ? 'luvas' : 'sem luvas') + '</small>' + rows +
+            '<small>Pagamento ' + h(formatMoney(net)) + ' (pedido ' + h(formatMoney(o.total)) + ' − taxa dos Correios ' + h(formatMoney(p.fee)) + ' − embalagem ' + h(formatMoney(curPack.fee)) + ')</small>' +
+            '<div class="ship-risk ' + (safeAll ? 'safe' : 'danger') + '">RISCO ' + p.risk + '% · ' + (safeAll ? 'DESPACHO SEGURO' : 'DESPACHO ARRISCADO') + ' · proteção ' + curPack.protection + '</div>' +
+            '<small>Calor +' + p.riskHeat + ' · risco federal +' + p.riskFed + ' · entra no rastreio como "preparado".</small>';
         }
+        c.appendChild(info);
+        c.appendChild(svcButton('CONFIRMAR DESPACHO · ' + formatMoney(net), 'gold', () => {
+          const r = state.confirmCorreiosShipment(Object.assign({ orderId: o.id }, serviceShipOpts()));
+          if (r.ok) {
+            A('cash'); A('packDone');
+            toast('Pedido despachado para ' + r.buyer + ': +' + formatMoney(r.payout) + ' (taxa ' + formatMoney(r.fee) + ', risco ' + r.risk + '%). Acompanhe o rastreio.', { title: 'CORREIOS', ms: 5600 });
+            syncEventAlert();
+            renderService();
+          } else {
+            A('error');
+            toast('Envio recusado: ' + r.reason + '.', { title: 'CORREIOS', kind: 'bad' });
+            renderService();
+          }
+        }, !p.ok));
+      }
+      c.appendChild(svcButton('CANCELAR CONFERÊNCIA', '', () => {
+        d.correios.draft = null;
         renderService();
       }, false));
+      body.appendChild(c);
     }
-    note('Dica: use luvas, despache com o calor baixo e desligue as câmeras de rota na Central de Câmeras (VANTA) antes de enviar.');
+    note('Dica: use luvas, despache com o calor baixo e desligue as câmeras de rota na Central de Câmeras (VANTA) antes de enviar. Incidentes podem ser resolvidos aqui, na Carteira ou no alerta do HUD.');
     return;
   }
 
@@ -1088,7 +1589,7 @@ function renderService() {
 }
 
 function openService(poiId) {
-  if (serviceOpen || busy || !state || mode !== 'playing') return;
+  if (serviceOpen || eventOpen || busy || !state || mode !== 'playing') return;
   if (!POIS.some(p => p.id === poiId)) return;
   serviceOpen = true;
   servicePoi = poiId;
@@ -1107,7 +1608,7 @@ function closeService() {
   servicePoi = null;
   show('#serviceModal', false);
   if (mode === 'playing' && !busy) {
-    if (!(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !fridgeOpen) {
+    if (!(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !fridgeOpen && !eventOpen) {
       input.enable(true);
       if (!input.touchMode) input.requestLock();
     }
@@ -1182,7 +1683,7 @@ function renderFridge() {
 }
 
 function openFridge() {
-  if (fridgeOpen || busy || !state || mode !== 'playing') return;
+  if (fridgeOpen || eventOpen || busy || !state || mode !== 'playing') return;
   fridgeOpen = true;
   input.enable(false);
   input.releaseLock();
@@ -1198,7 +1699,7 @@ function closeFridge() {
   fridgeOpen = false;
   show('#fridgeModal', false);
   if (mode === 'playing' && !busy) {
-    if (!(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !serviceOpen) {
+    if (!(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen()) && !serviceOpen && !eventOpen) {
       input.enable(true);
       if (!input.touchMode) input.requestLock();
     }
@@ -1366,7 +1867,7 @@ function tick() {
   const now = nowMs / 1000;
   let target = null;
 
-  if (!busy && !serviceOpen) {
+  if (!busy && !serviceOpen && !eventOpen) {
     // ao dirigir, o carro não colide com os próprios colisores (M3)
     const colliders = currentColliders(player.mode !== 'drive');
     player.speedScale = state.moveScale();
@@ -1492,10 +1993,11 @@ function init() {
   });
 
   input.onPause = () => {
+    if (eventOpen) { closeEventModal(); return; }
     if (mode === 'playing' && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen())) pauseGame();
   };
   input.onUnlock = () => {
-    if (mode === 'playing' && !busy && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen())) pauseGame();
+    if (mode === 'playing' && !eventOpen && !busy && !(computer && computer.isOpen) && !(settingsUI && settingsUI.isOpen())) pauseGame();
   };
 
   // botões dos painéis
@@ -1524,7 +2026,27 @@ function init() {
       if (c) { if (audioReady) audio.uiClick(); closeFridge(); }
     });
   }
+  // M5: modal de alertas (eventos do bairro, defesa dos sites e incidentes dos Correios) + botão no HUD
+  const eventModal = $('#eventModal');
+  if (eventModal) {
+    eventModal.addEventListener('click', (e) => {
+      if (e.target === eventModal) closeEventModal();
+      const c = e.target.closest && e.target.closest('#eventClose');
+      if (c) { if (audioReady) audio.uiClick(); closeEventModal(); }
+    });
+  }
+  const eventAlert = $('#eventAlert');
+  if (eventAlert) {
+    eventAlert.addEventListener('click', () => {
+      if (audioReady) { try { audio.uiClick(); } catch (e) { /* ignora */ } }
+      if (!state || !state.data.m5 || !state.data.m5.enabled) return;
+      const nx = nextEventItem();
+      if (nx) openEventModal(nx.kind, nx.id);
+      else toast('Nenhum alerta pendente agora. Eventos, defesa dos sites e Correios aparecem aqui.', { title: 'ALERTAS DO BAIRRO' });
+    });
+  }
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && eventOpen) { e.preventDefault(); closeEventModal(); return; }
     if (e.key === 'Escape' && fridgeOpen) { e.preventDefault(); closeFridge(); return; }
     if (e.key === 'Escape' && serviceOpen) { e.preventDefault(); closeService(); }
   });
@@ -1592,6 +2114,7 @@ function init() {
     get hands() { return hands; },
     get serviceOpen() { return serviceOpen; },
     get fridgeOpen() { return fridgeOpen; },
+    get eventOpen() { return eventOpen; },
     save: (manual) => saveGame(manual !== false),
     openComputer: () => openComputer(),
     openApp: (id, opts) => computer && computer.openApp(id, opts),
@@ -1601,6 +2124,20 @@ function init() {
     closeFridge: () => closeFridge(),
     enterInterior: (poiId) => enterInterior(poiId),
     leaveInterior: (roomId) => leaveInterior(roomId),
+    // ---- M5 ----
+    enableM5: () => state && state.enableM5(),
+    spawnDefenseAlert: (opts) => state && state.triggerDefenseAlert(opts || {}),
+    resolveDefenseAlert: (alertId, optionId) => state && state.resolveDefenseAlert(alertId, optionId),
+    spawnOccurrence: (defId, opts) => state && state.triggerOccurrence(defId, opts || {}),
+    resolveOccurrence: (occId, choiceId) => state && state.resolveOccurrence(occId, choiceId),
+    confirmCorreiosShipment: (opts) => state && state.confirmCorreiosShipment(opts || {}),
+    resolveCorreiosIncident: (shipId, choiceId) => state && state.resolveCorreiosIncident(shipId, choiceId),
+    ownSiteList: () => state && state.ownSiteList(),
+    activeMission: () => state && state.activeMission(),
+    missionProgress: () => state && state.missionProgress(),
+    openEventModal: (kind, id) => openEventModal(kind, id),
+    closeEventModal: () => closeEventModal(),
+    syncEventAlert: () => syncEventAlert(),
     toggleFullscreen: () => toggleFullscreen(document.documentElement),
     enterFullscreen: () => enterFullscreen(),
     isFullscreen,

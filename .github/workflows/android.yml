@@ -1,8 +1,8 @@
-name: Build Android APK (M4)
+name: Build Android APK (M5)
 
 # Gera o APK de depuração do PROJECT BLACKLINE na nuvem (sem ocupar o celular).
 # Dispara em push na branch principal e manualmente em Actions > Run workflow.
-# M4: além de paisagem, injeta modo imersivo (tela cheia real, barras escondidas) na MainActivity.
+# M5: mantém paisagem + modo imersivo da MainActivity e publica o APK da versão 0.5.0.
 on:
   push:
     branches: [main, master]
@@ -153,27 +153,27 @@ jobs:
       - name: Separar APK
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/debug/app-debug.apk out/project-blackline-m4-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/project-blackline-m5-debug.apk
           ls -lh out
 
       - name: Guardar artifact
         uses: actions/upload-artifact@v4
         with:
-          name: project-blackline-m4-debug-apk
-          path: out/project-blackline-m4-debug.apk
+          name: project-blackline-m5-debug-apk
+          path: out/project-blackline-m5-debug.apk
           if-no-files-found: error
 
       - name: Publicar na Release (download direto no celular)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: m4-build-${{ github.run_number }}
-          name: PROJECT BLACKLINE M4 — build ${{ github.run_number }}
+          tag_name: m5-build-${{ github.run_number }}
+          name: PROJECT BLACKLINE M5 — build ${{ github.run_number }}
           body: |
-            APK de depuração (debug) do PROJECT BLACKLINE M4, gerado automaticamente pelo GitHub Actions.
+            APK de depuração (debug) do PROJECT BLACKLINE M5, gerado automaticamente pelo GitHub Actions.
 
-            - Versão do jogo: v0.4.0 (M4 · bairro aberto)
+            - Versão do jogo: v0.5.0 (M5 · operação, defesa e campanha)
             - Android: paisagem (sensorLandscape) + modo imersivo (tela cheia, barras escondidas), WebView local via Capacitor
             - Assinatura: debug (instala em aparelho com "fontes desconhecidas" liberado)
-            - Uso: baixe o `project-blackline-m4-debug.apk` abaixo e instale no Android.
-          files: out/project-blackline-m4-debug.apk
+            - Uso: baixe o `project-blackline-m5-debug.apk` abaixo e instale no Android.
+          files: out/project-blackline-m5-debug.apk
           prerelease: true

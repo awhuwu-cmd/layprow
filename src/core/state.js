@@ -7,6 +7,11 @@ import {
   SUPPLIERS, FOOD_ITEMS, GEAR_ITEMS, MARKET_EVENTS, NPC_SELLERS, BUYER_NAMES,
   CAMERAS, CAMERA_OFF_MINUTES, HUNGER_RATE, FED_RISK_TIPS, FED_STAGE_LABELS, PHOTO_LABELS
 } from '../data/m3.js';
+import {
+  OWN_SITES, SITE_UPGRADES, DEFENSE_THREATS, PACKAGING, CORREIOS_INCIDENTS,
+  OCCURRENCES, MISSIONS, REP_LEVELS, REP_MAX,
+  ownSiteById, upgradeById, threatById, packagingById, incidentDefById, occurrenceById, missionById
+} from '../data/m5.js';
 
 let UID_SEQ = 0;
 
@@ -89,6 +94,40 @@ function baseStock() {
   return { insumos: 0, pacotes: 0, qualitySum: 0, qualityCount: 0, bias: 0 };
 }
 
+function baseOwnSites() {
+  const out = {};
+  for (const def of OWN_SITES) {
+    out[def.id] = {
+      unlocked: false, integrity: 100, online: true, upgrades: {},
+      downtimeUntil: -1, incomeFrac: 0, totalIncome: 0, lastAttackAt: -999
+    };
+  }
+  return out;
+}
+
+function baseM5() {
+  return {
+    enabled: false,
+    rep: 0,
+    alerts: [],
+    alertSeq: 0,
+    defenseResolved: 0,
+    disputedResolved: 0,
+    incidents: [],
+    incidentSeq: 0,
+    defenseHistory: [],
+    occurrences: { pending: [], history: [], seq: 0, nextAt: 0 },
+    occurrencesResolved: 0,
+    missions: { activeId: null, completed: [], history: [] },
+    nextDefenseAt: 0,
+    nextOccurrenceAt: 0
+  };
+}
+
+function baseCorreiosM5() {
+  return { seq: 0, shipments: [], draft: null, incidentSeq: 0 };
+}
+
 export function defaultState() {
   return {
     version: 3,
@@ -130,7 +169,11 @@ export function defaultState() {
     recordSeq: 0,
     fedRisk: 0,
     bank: { attempts: 0, lastAt: -999 },
-    lastProcessedMin: 21 * 60 + 30
+    lastProcessedMin: 21 * 60 + 30,
+    /* ---- M5 ---- */
+    ownSites: baseOwnSites(),
+    m5: baseM5(),
+    correios: baseCorreiosM5()
   };
 }
 
@@ -284,6 +327,53 @@ export class GameState {
     if (typeof d.bank.lastAt !== 'number') d.bank.lastAt = -999;
     if (typeof d.lastProcessedMin !== 'number') d.lastProcessedMin = d.time ? d.time.minutes : 0;
     if (!d.stats) d.stats = baseStats();
+
+    // ---- M5 ----
+    if (!d.ownSites || typeof d.ownSites !== 'object') d.ownSites = baseOwnSites();
+    const ownDef = baseOwnSites();
+    for (const id of Object.keys(ownDef)) {
+      if (!d.ownSites[id] || typeof d.ownSites[id] !== 'object') d.ownSites[id] = ownDef[id];
+      const os = d.ownSites[id];
+      if (typeof os.unlocked !== 'boolean') os.unlocked = false;
+      if (typeof os.integrity !== 'number' || !isFinite(os.integrity)) os.integrity = 100;
+      os.integrity = Math.max(0, Math.min(100, os.integrity));
+      if (typeof os.online !== 'boolean') os.online = os.integrity > 0;
+      if (!os.upgrades || typeof os.upgrades !== 'object') os.upgrades = {};
+      if (typeof os.downtimeUntil !== 'number') os.downtimeUntil = -1;
+      if (typeof os.incomeFrac !== 'number' || !isFinite(os.incomeFrac)) os.incomeFrac = 0;
+      if (typeof os.totalIncome !== 'number') os.totalIncome = 0;
+      if (typeof os.lastAttackAt !== 'number') os.lastAttackAt = -999;
+    }
+    if (!d.m5 || typeof d.m5 !== 'object') d.m5 = baseM5();
+    const m5 = d.m5, m5def = baseM5();
+    if (typeof m5.enabled !== 'boolean') m5.enabled = false;
+    if (typeof m5.rep !== 'number' || !isFinite(m5.rep)) m5.rep = 0;
+    m5.rep = Math.max(0, Math.min(REP_MAX, m5.rep));
+    if (!Array.isArray(m5.alerts)) m5.alerts = [];
+    if (typeof m5.alertSeq !== 'number') m5.alertSeq = 0;
+    if (typeof m5.defenseResolved !== 'number') m5.defenseResolved = 0;
+    if (typeof m5.disputedResolved !== 'number') m5.disputedResolved = 0;
+    if (!Array.isArray(m5.incidents)) m5.incidents = [];
+    if (typeof m5.incidentSeq !== 'number') m5.incidentSeq = 0;
+    if (!Array.isArray(m5.defenseHistory)) m5.defenseHistory = [];
+    if (!m5.occurrences || typeof m5.occurrences !== 'object') m5.occurrences = m5def.occurrences;
+    const occ = m5.occurrences;
+    if (!Array.isArray(occ.pending)) occ.pending = [];
+    if (!Array.isArray(occ.history)) occ.history = [];
+    if (typeof occ.seq !== 'number') occ.seq = 0;
+    if (typeof occ.nextAt !== 'number') occ.nextAt = 0;
+    if (typeof m5.occurrencesResolved !== 'number') m5.occurrencesResolved = 0;
+    if (!m5.missions || typeof m5.missions !== 'object') m5.missions = m5def.missions;
+    if (!Array.isArray(m5.missions.completed)) m5.missions.completed = [];
+    if (!Array.isArray(m5.missions.history)) m5.missions.history = [];
+    if (m5.missions.activeId === undefined) m5.missions.activeId = null;
+    if (typeof m5.nextDefenseAt !== 'number') m5.nextDefenseAt = 0;
+    if (typeof m5.nextOccurrenceAt !== 'number') m5.nextOccurrenceAt = 0;
+    if (!d.correios || typeof d.correios !== 'object') d.correios = baseCorreiosM5();
+    if (typeof d.correios.seq !== 'number') d.correios.seq = 0;
+    if (typeof d.correios.incidentSeq !== 'number') d.correios.incidentSeq = 0;
+    if (!Array.isArray(d.correios.shipments)) d.correios.shipments = [];
+    if (d.correios.draft === undefined) d.correios.draft = null;
   }
 
   subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -926,7 +1016,11 @@ export class GameState {
     const start = Math.max(prev, now - delta);
     d.lastProcessedMin = now;
 
-    const res = { arrived: [], expired: null, storeExpired: [], spawned: [], events: [], passiveFed: 0, passiveHeat: 0 };
+    const res = {
+      arrived: [], expired: null, storeExpired: [], spawned: [], events: [], passiveFed: 0, passiveHeat: 0,
+      defenseSpawned: [], defenseExpired: [], occurrencesSpawned: [], occurrencesExpired: [],
+      correiosUpdates: [], passiveIncome: 0
+    };
 
     // 1) fornecedores
     for (const o of d.suppliers.orders) {
@@ -1011,11 +1105,19 @@ export class GameState {
     // 7) mercado NPC (atualiza a cada 20 min de jogo)
     this.npcMarket(now);
 
+    // 8) M5: sites próprios, defesa digital, ocorrências e rastreio dos Correios.
+    // Só roda depois que o M5 é ativado (enableM5), preservando saves e fluxos antigos.
+    if (d.m5 && d.m5.enabled) this._processM5(now, start, delta, res);
+
     if (res.arrived.length) this.emit('supplier');
     if (res.spawned.length || res.storeExpired.length) this.emit('store');
     if (res.events.length) this.emit('event');
     if (res.passiveFed || res.passiveHeat) this.emit('fed');
     if (res.passiveHeat) { this._lastWanted = this.wantedLevel(); }
+    if (res.defenseSpawned.length || res.defenseExpired.length) this.emit('defense');
+    if (res.occurrencesSpawned.length || res.occurrencesExpired.length) this.emit('occurrence');
+    if (res.correiosUpdates.length) this.emit('correios');
+    if (res.passiveIncome) this.emit('ownsites');
     return res;
   }
 
@@ -1222,6 +1324,826 @@ export class GameState {
     this.addFedRisk(3 + level * 2);
     this.emit('records');
     return { caught: true, fine, pacotes, level, record, fedRisk: d.fedRisk };
+  }
+
+  // ================= M5: REPUTAÇÃO, SITES PRÓPRIOS E DEFESA =================
+  enableM5() {
+    const d = this.data;
+    if (d.m5.enabled) { this.syncOwnSiteUnlocks(); return { ok: true, already: true }; }
+    d.m5.enabled = true;
+    const now = d.time.minutes;
+    d.m5.nextDefenseAt = now + 25;
+    d.m5.nextOccurrenceAt = now + 30;
+    const loja = d.ownSites.loja;
+    if (loja && !loja.unlocked) { loja.unlocked = true; loja.online = true; loja.integrity = 100; }
+    this.syncOwnSiteUnlocks();
+    this.checkMissions();
+    this.emit('m5');
+    return { ok: true, already: false };
+  }
+
+  reputation() { return this.data.m5.rep; }
+
+  addRep(amount) {
+    const d = this.data;
+    const n = Math.round(Number(amount) || 0);
+    if (!n) return d.m5.rep;
+    d.m5.rep = Math.max(0, Math.min(REP_MAX, d.m5.rep + n));
+    this.syncOwnSiteUnlocks();
+    this.emit('rep');
+    return d.m5.rep;
+  }
+
+  progressionLevel() {
+    const rep = this.data.m5.rep;
+    let lv = REP_LEVELS[0];
+    for (const l of REP_LEVELS) if (rep >= l.min) lv = l;
+    return lv;
+  }
+
+  repProgress() {
+    const rep = this.data.m5.rep;
+    const lv = this.progressionLevel();
+    const next = REP_LEVELS.find(l => l.min > rep) || null;
+    return { level: lv.level, label: lv.label, rep, nextAt: next ? next.min : REP_MAX, nextLabel: next ? next.label : 'NÍVEL MÁXIMO' };
+  }
+
+  syncOwnSiteUnlocks() {
+    const d = this.data;
+    let unlockedAny = false;
+    for (const def of OWN_SITES) {
+      const st = d.ownSites[def.id];
+      if (st && !st.unlocked && d.m5.rep >= def.unlockRep) {
+        st.unlocked = true; st.online = true; st.integrity = 100;
+        unlockedAny = true;
+      }
+    }
+    if (unlockedAny) this.emit('ownsites');
+    return unlockedAny;
+  }
+
+  unlockOwnSite(id, opts) {
+    const d = this.data;
+    const def = ownSiteById(id);
+    if (!def) return { ok: false, reason: 'site desconhecido' };
+    const st = d.ownSites[id];
+    if (st.unlocked) return { ok: true, already: true, site: def };
+    st.unlocked = true;
+    st.online = true;
+    if (!(st.integrity > 0)) st.integrity = 100;
+    if (!opts || !opts.silent) this.emit('ownsites');
+    return { ok: true, already: false, site: def };
+  }
+
+  ownSite(id) { return this.data.ownSites[id] || null; }
+
+  ownSiteList(now) {
+    const t = now == null ? this.data.time.minutes : now;
+    return OWN_SITES.map(def => {
+      const st = this.data.ownSites[def.id] || {};
+      return Object.assign({}, def, st, {
+        upgrades: st.upgrades || {},
+        onlineNow: this.siteOnline(def.id, t),
+        downtimeLeft: Math.max(0, Math.round((st.downtimeUntil == null ? -1 : st.downtimeUntil) - t))
+      });
+    });
+  }
+
+  siteIntegrity(id) {
+    const st = this.data.ownSites[id];
+    return st ? Math.round(st.integrity) : 0;
+  }
+
+  siteOnline(id, now) {
+    const st = this.data.ownSites[id];
+    if (!st || !st.unlocked) return false;
+    const t = now == null ? this.data.time.minutes : now;
+    return !!st.online && st.integrity > 0 && t >= (st.downtimeUntil == null ? -1 : st.downtimeUntil);
+  }
+
+  _damageOwnSite(id, amount, now) {
+    const d = this.data;
+    const st = d.ownSites[id];
+    if (!st || !st.unlocked) return 0;
+    const t = now == null ? d.time.minutes : now;
+    const dmg = Math.max(0, Math.round(Number(amount) || 0));
+    if (!dmg) return 0;
+    const before = st.integrity;
+    st.integrity = Math.max(0, st.integrity - dmg);
+    st.lastAttackAt = t;
+    if (st.integrity <= 0) {
+      st.integrity = 0;
+      st.online = false;
+      st.downtimeUntil = Math.max(st.downtimeUntil || -1, t + 60);
+    }
+    this.emit('ownsites');
+    return before - st.integrity;
+  }
+
+  buySiteUpgrade(siteId, upgradeId) {
+    const d = this.data;
+    const st = d.ownSites[siteId];
+    if (!st || !st.unlocked) return { ok: false, reason: 'site não desbloqueado' };
+    const up = upgradeById(upgradeId);
+    if (!up) return { ok: false, reason: 'melhoria inválida' };
+    if (st.upgrades[upgradeId]) return { ok: false, reason: 'melhoria já instalada' };
+    if (!this.addMoney(-up.price, 'Segurança · ' + up.name + ' (' + (ownSiteById(siteId).name) + ')')) {
+      return { ok: false, reason: 'saldo insuficiente' };
+    }
+    st.upgrades[upgradeId] = true;
+    if (upgradeId === 'backup') st.integrity = Math.min(100, st.integrity + 10);
+    this.emit('ownsites');
+    this.checkMissions();
+    return { ok: true, upgrade: up, siteId };
+  }
+
+  restoreOwnSite(siteId, nowMin) {
+    const d = this.data;
+    const st = d.ownSites[siteId];
+    const def = ownSiteById(siteId);
+    if (!def || !st || !st.unlocked) return { ok: false, reason: 'site não desbloqueado' };
+    const t = nowMin == null ? d.time.minutes : nowMin;
+    const cost = d.player.money >= 40 ? 40 : 0;
+    if (cost > 0) this.addMoney(-cost, 'Manutenção · ' + def.name);
+    st.integrity = Math.max(st.integrity, st.upgrades && st.upgrades.backup ? 100 : 75);
+    st.online = true;
+    st.downtimeUntil = -1;
+    this.emit('ownsites');
+    return { ok: true, cost, integrity: st.integrity };
+  }
+
+  activeDefenseAlerts(now) {
+    const t = now == null ? this.data.time.minutes : now;
+    return this.data.m5.alerts.filter(a => !a.resolved && t < a.expiresAt);
+  }
+
+  spawnDefenseAlert(opts) {
+    opts = opts || {};
+    const d = this.data;
+    const now = opts.now == null ? d.time.minutes : opts.now;
+    if (!d.m5.enabled && !opts.force) return null;
+    const active = d.m5.alerts.filter(a => !a.resolved && now < a.expiresAt);
+    if (active.length >= 3 && !opts.force) return null;
+    let siteId = opts.siteId;
+    if (!siteId) {
+      const candidates = OWN_SITES.filter(s => d.ownSites[s.id] && d.ownSites[s.id].unlocked);
+      if (!candidates.length) return null;
+      siteId = candidates[Math.floor(Math.random() * candidates.length)].id;
+    }
+    if (!d.ownSites[siteId] || !d.ownSites[siteId].unlocked) return null;
+    const threat = opts.threatId ? threatById(opts.threatId) : DEFENSE_THREATS[Math.floor(Math.random() * DEFENSE_THREATS.length)];
+    if (!threat) return null;
+    d.m5.alertSeq++;
+    const alert = {
+      id: 'al_' + d.m5.alertSeq, siteId, threatId: threat.id, title: threat.title,
+      kind: threat.kind, severity: threat.severity, desc: threat.desc,
+      spawnedAt: now, expiresAt: now + (opts.windowMin || (35 + threat.severity * 5)),
+      resolved: false
+    };
+    d.m5.alerts.push(alert);
+    if (d.m5.alerts.length > 24) {
+      const firstResolved = d.m5.alerts.findIndex(a => a.resolved);
+      if (firstResolved >= 0) d.m5.alerts.splice(firstResolved, 1); else d.m5.alerts.shift();
+    }
+    d.ownSites[siteId].lastAttackAt = now;
+    this.emit('defense');
+    return alert;
+  }
+
+  triggerDefenseAlert(opts) {
+    return this.spawnDefenseAlert(Object.assign({ force: true }, opts || {}));
+  }
+
+  resolveDefenseAlert(alertId, optionId, nowMin) {
+    const d = this.data;
+    const alert = d.m5.alerts.find(a => a.id === alertId && !a.resolved);
+    if (!alert) return { ok: false, reason: 'alerta não existe ou já foi resolvido' };
+    const threat = threatById(alert.threatId);
+    if (!threat) return { ok: false, reason: 'ameaça desconhecida' };
+    const opt = threat.options.find(o => o.id === optionId);
+    if (!opt) return { ok: false, reason: 'resposta inválida' };
+    const now = nowMin == null ? d.time.minutes : nowMin;
+    if (opt.cost && !this.addMoney(-opt.cost, 'Defesa · ' + alert.title)) return { ok: false, reason: 'saldo insuficiente' };
+    const site = d.ownSites[alert.siteId];
+    const hasCounter = !!(site && site.upgrades && site.upgrades[threat.counter]);
+    let dmg, down, repDelta;
+    if (opt.grade === 'best') {
+      dmg = Math.round(threat.damage * (hasCounter ? 0.15 : 0.45));
+      down = hasCounter ? 0 : Math.round(threat.downtimeMin * 0.25);
+      repDelta = threat.repReward;
+    } else if (opt.grade === 'ok') {
+      dmg = Math.round(threat.damage * 0.7);
+      down = Math.round(threat.downtimeMin * 0.6);
+      repDelta = 0;
+    } else {
+      dmg = threat.damage;
+      down = threat.downtimeMin;
+      repDelta = -1;
+    }
+    if (site) {
+      if (down > 0) site.downtimeUntil = Math.max(site.downtimeUntil || -1, now + down);
+      if (dmg > 0) this._damageOwnSite(alert.siteId, dmg, now);
+    }
+    alert.resolved = true;
+    alert.resolvedAt = now;
+    alert.choiceId = opt.id;
+    alert.grade = opt.grade;
+    alert.result = opt.result;
+    alert.damage = dmg;
+    alert.downtimeMin = down;
+    alert.counterUsed = hasCounter && opt.grade === 'best';
+    d.m5.defenseResolved++;
+    const isDispute = threat.kind === 'disputa' || threat.id === 'disputa';
+    if (isDispute) {
+      d.m5.disputedResolved++;
+      this.setFlag('m5DisputeResolved', true);
+    }
+    if (repDelta) this.addRep(repDelta);
+    d.m5.defenseHistory.unshift({
+      id: alert.id, siteId: alert.siteId, title: alert.title, threatId: alert.threatId,
+      choiceId: opt.id, grade: opt.grade, result: opt.result, damage: dmg, downtimeMin: down,
+      expired: false, at: this.clock(), atMin: now
+    });
+    if (d.m5.defenseHistory.length > 20) d.m5.defenseHistory.length = 20;
+    this.emit('defense');
+    this.checkMissions();
+    return { ok: true, result: opt.result, grade: opt.grade, damage: dmg, downtimeMin: down, rep: repDelta, counterUsed: alert.counterUsed };
+  }
+
+  _expireDefenseAlert(alert, now) {
+    const d = this.data;
+    const threat = threatById(alert.threatId);
+    const site = d.ownSites[alert.siteId];
+    const dmg = threat ? threat.damage : 10;
+    const down = threat ? threat.downtimeMin : 20;
+    if (site) {
+      if (down > 0) site.downtimeUntil = Math.max(site.downtimeUntil || -1, now + down);
+      this._damageOwnSite(alert.siteId, dmg, now);
+    }
+    alert.resolved = true;
+    alert.expired = true;
+    alert.resolvedAt = now;
+    alert.result = threat ? threat.expireText : 'O alerta expirou sem resposta.';
+    alert.damage = dmg;
+    alert.downtimeMin = down;
+    this.addRep(-1);
+    d.m5.defenseHistory.unshift({
+      id: alert.id, siteId: alert.siteId, title: alert.title, threatId: alert.threatId,
+      choiceId: null, grade: 'expired', result: alert.result, damage: dmg, downtimeMin: down,
+      expired: true, at: this.clock(), atMin: now
+    });
+    if (d.m5.defenseHistory.length > 20) d.m5.defenseHistory.length = 20;
+    this.emit('defense');
+    return alert;
+  }
+
+  // Aplica efeitos abstratos de escolhas/expirações (dinheiro, calor, risco federal, rep, sites, flag).
+  _applyM5Effects(effects, label) {
+    if (!effects) return;
+    const d = this.data;
+    if (typeof effects.money === 'number' && effects.money !== 0) {
+      if (effects.money > 0) this.addMoney(effects.money, label || 'Evento do bairro');
+      else if (d.player.money + effects.money >= 0) this.addMoney(effects.money, label || 'Evento do bairro');
+    }
+    if (typeof effects.heat === 'number' && effects.heat !== 0) this.addHeat(effects.heat);
+    if (typeof effects.fedRisk === 'number' && effects.fedRisk !== 0) this.addFedRisk(effects.fedRisk);
+    if (typeof effects.rep === 'number' && effects.rep !== 0) this.addRep(effects.rep);
+    if (effects.siteIntegrity != null) this._applySiteIntegrity(effects.siteIntegrity, d.time.minutes);
+    if (effects.flag) this.setFlag(effects.flag, true);
+  }
+
+  _applySiteIntegrity(spec, now) {
+    const d = this.data;
+    const t = now == null ? d.time.minutes : now;
+    const applyOne = (id, delta) => {
+      const st = d.ownSites[id];
+      if (!st || !st.unlocked) return;
+      if (delta > 0) {
+        st.integrity = Math.min(100, st.integrity + delta);
+        if (st.integrity > 0 && (st.downtimeUntil || -1) <= t) st.online = true;
+        this.emit('ownsites');
+      } else if (delta < 0) {
+        this._damageOwnSite(id, -delta, t);
+      }
+    };
+    if (typeof spec === 'number') {
+      for (const def of OWN_SITES) applyOne(def.id, spec);
+    } else if (spec && typeof spec === 'object') {
+      for (const id of Object.keys(spec)) applyOne(id, Number(spec[id]) || 0);
+    }
+  }
+
+  // ================= M5: OCORRÊNCIAS RECORRENTES =================
+  _eligibleOccurrences() {
+    const d = this.data;
+    const hasOwnSite = OWN_SITES.some(s => d.ownSites[s.id] && d.ownSites[s.id].unlocked);
+    return OCCURRENCES.filter(def => {
+      const req = def.requires;
+      if (!req || req === 'always') return true;
+      if (req === 'ownSite') return hasOwnSite;
+      return this.flag(req);
+    });
+  }
+
+  activeOccurrences(now) {
+    const t = now == null ? this.data.time.minutes : now;
+    return this.data.m5.occurrences.pending.filter(o => !o.resolved && t < o.expiresAt);
+  }
+
+  spawnOccurrence(opts) {
+    opts = opts || {};
+    const d = this.data;
+    const now = opts.now == null ? d.time.minutes : opts.now;
+    if (!d.m5.enabled && !opts.force) return null;
+    const pending = this.activeOccurrences(now);
+    if (pending.length >= 3 && !opts.force) return null;
+    let def = null;
+    if (opts.defId) def = occurrenceById(opts.defId);
+    if (!def) {
+      const pool = this._eligibleOccurrences().filter(x => !pending.some(p => p.defId === x.id));
+      if (!pool.length) return null;
+      let total = 0;
+      for (const x of pool) total += Math.max(0.1, x.weight || 1);
+      let roll = Math.random() * total;
+      def = pool[pool.length - 1];
+      for (const x of pool) { roll -= Math.max(0.1, x.weight || 1); if (roll <= 0) { def = x; break; } }
+    }
+    if (!def) return null;
+    d.m5.occurrences.seq++;
+    const occ = {
+      id: 'oc_' + d.m5.occurrences.seq, defId: def.id, kind: def.kind,
+      title: def.title, severity: def.severity, desc: def.desc,
+      spawnedAt: now, expiresAt: now + (def.windowMin || 40), resolved: false
+    };
+    d.m5.occurrences.pending.push(occ);
+    if (d.m5.occurrences.pending.length > 12) {
+      const old = d.m5.occurrences.pending.find(o => o.resolved);
+      if (old) d.m5.occurrences.pending.splice(d.m5.occurrences.pending.indexOf(old), 1);
+    }
+    this.emit('occurrence');
+    return occ;
+  }
+
+  triggerOccurrence(defId, opts) {
+    return this.spawnOccurrence(Object.assign({ force: true, defId }, opts || {}));
+  }
+
+  resolveOccurrence(occId, choiceIdOrIdx, nowMin) {
+    const d = this.data;
+    const list = d.m5.occurrences.pending;
+    const idx = list.findIndex(o => o.id === occId && !o.resolved);
+    if (idx < 0) return { ok: false, reason: 'evento não existe ou já foi resolvido' };
+    const occ = list[idx];
+    const def = occurrenceById(occ.defId);
+    if (!def) return { ok: false, reason: 'evento desconhecido' };
+    const choice = typeof choiceIdOrIdx === 'number'
+      ? def.choices[choiceIdOrIdx]
+      : def.choices.find(c => c.id === choiceIdOrIdx);
+    if (!choice) return { ok: false, reason: 'escolha inválida' };
+    const eff = choice.effects || {};
+    if (typeof eff.money === 'number' && eff.money < 0 && d.player.money + eff.money < 0) {
+      return { ok: false, reason: 'saldo insuficiente' };
+    }
+    const now = nowMin == null ? d.time.minutes : nowMin;
+    this._applyM5Effects(eff, 'Evento · ' + occ.title);
+    occ.resolved = true;
+    occ.expired = false;
+    occ.resolvedAt = now;
+    occ.choiceId = choice.id;
+    occ.result = choice.result;
+    d.m5.occurrencesResolved++;
+    if (occ.defId === 'oc_disputa') {
+      d.m5.disputedResolved++;
+      this.setFlag('m5DisputeResolved', true);
+    }
+    list.splice(idx, 1);
+    d.m5.occurrences.history.unshift({
+      id: occ.id, defId: occ.defId, title: occ.title, kind: occ.kind,
+      choiceId: choice.id, result: choice.result, effects: eff, expired: false,
+      at: this.clock(), atMin: now
+    });
+    if (d.m5.occurrences.history.length > 20) d.m5.occurrences.history.length = 20;
+    this.emit('occurrence');
+    this.checkMissions();
+    return { ok: true, result: choice.result, choice: choice.id, effects: eff, kind: occ.kind };
+  }
+
+  _expireOccurrence(occ, now) {
+    const d = this.data;
+    const def = occurrenceById(occ.defId);
+    const text = def && def.expire ? def.expire.text : 'O evento passou sem resposta.';
+    if (def && def.expire && def.expire.effects) this._applyM5Effects(def.expire.effects, 'Evento vencido · ' + occ.title);
+    occ.resolved = true;
+    occ.expired = true;
+    occ.resolvedAt = now;
+    occ.result = text;
+    const i = d.m5.occurrences.pending.indexOf(occ);
+    if (i >= 0) d.m5.occurrences.pending.splice(i, 1);
+    d.m5.occurrences.history.unshift({
+      id: occ.id, defId: occ.defId, title: occ.title, kind: occ.kind,
+      choiceId: null, result: text, effects: (def && def.expire && def.expire.effects) || {}, expired: true,
+      at: this.clock(), atMin: now
+    });
+    if (d.m5.occurrences.history.length > 20) d.m5.occurrences.history.length = 20;
+    this.emit('occurrence');
+    return occ;
+  }
+
+  // ================= M5: CORREIOS INTERATIVOS =================
+  checkCorreiosOrder(orderId, nowMin) {
+    const d = this.data;
+    const now = nowMin == null ? d.time.minutes : nowMin;
+    const o = d.store.orders.find(x => x.id === orderId);
+    if (!o) return { ok: false, reason: 'pedido não existe' };
+    if (o.status !== 'open') return { ok: false, reason: 'pedido já encerrado' };
+    if (now > o.expiresAt) return { ok: false, reason: 'pedido expirado' };
+    const packsOk = d.stock.pacotes >= o.packs;
+    const gloves = !!d.gear.gloves;
+    const rows = [
+      { id: 'pacotes', ok: packsOk, label: o.packs + ' pacote(s) · em estoque: ' + d.stock.pacotes },
+      { id: 'luvas', ok: gloves, label: gloves ? 'Luvas em uso no manuseio' : 'Sem luvas: risco extra na triagem' },
+      { id: 'prazo', ok: true, label: 'Dentro do prazo · ' + Math.max(0, Math.round(o.expiresAt - now)) + ' min restantes' }
+    ];
+    const info = { orderId: o.id, title: o.title, buyer: o.buyer, packs: o.packs, total: o.total, unitPrice: o.unitPrice, expiresAt: o.expiresAt };
+    if (!packsOk) return { ok: false, reason: 'pacotes insuficientes (precisa de ' + o.packs + ')', info, rows, order: o };
+    const prev = d.correios.draft && d.correios.draft.orderId === o.id ? d.correios.draft : null;
+    d.correios.draft = {
+      orderId: o.id, checked: true, checkedAt: now,
+      packagingId: prev && prev.packagingId ? prev.packagingId : 'caixa',
+      packed: false, usedGloves: gloves
+    };
+    this.emit('correios');
+    return { ok: true, info, rows, order: o, gloves };
+  }
+
+  setCorreiosPackaging(packId) {
+    const d = this.data;
+    const draft = d.correios.draft;
+    if (!draft || !draft.checked) return { ok: false, reason: 'confira um pedido primeiro' };
+    const pack = PACKAGING.find(p => p.id === packId);
+    if (!pack) return { ok: false, reason: 'embalagem inválida' };
+    const o = d.store.orders.find(x => x.id === draft.orderId);
+    if (o && pack.maxPacks < o.packs) {
+      return { ok: false, reason: pack.name + ' aceita até ' + pack.maxPacks + ' pacote(s)' };
+    }
+    draft.packagingId = pack.id;
+    draft.packed = false;
+    this.emit('correios');
+    return { ok: true, packaging: pack, fee: pack.fee, protection: pack.protection };
+  }
+
+  packCorreiosOrder(orderId, opts) {
+    opts = opts || {};
+    const d = this.data;
+    const now = opts.now == null ? d.time.minutes : opts.now;
+    let draft = d.correios.draft;
+    if (!draft || draft.orderId !== orderId || !draft.checked) {
+      const chk = this.checkCorreiosOrder(orderId, now);
+      if (!chk.ok) return chk;
+      draft = d.correios.draft;
+    }
+    const o = d.store.orders.find(x => x.id === orderId);
+    if (!o || o.status !== 'open') return { ok: false, reason: 'pedido já encerrado' };
+    if (d.stock.pacotes < o.packs) return { ok: false, reason: 'pacotes insuficientes' };
+    const packId = opts.packagingId || draft.packagingId || 'caixa';
+    const pack = PACKAGING.find(p => p.id === packId);
+    if (!pack) return { ok: false, reason: 'embalagem inválida' };
+    if (pack.maxPacks < o.packs) return { ok: false, reason: pack.name + ' aceita até ' + pack.maxPacks + ' pacote(s)' };
+    const useGloves = opts.useGloves === false ? false : !!d.gear.gloves;
+    draft.packagingId = pack.id;
+    draft.packed = true;
+    draft.packedAt = now;
+    draft.usedGloves = useGloves;
+    this.emit('correios');
+    return { ok: true, draft: Object.assign({}, draft), packaging: pack, gloves: useGloves, bareHands: !useGloves };
+  }
+
+  confirmCorreiosShipment(opts) {
+    opts = opts || {};
+    const d = this.data;
+    const now = opts.now == null ? d.time.minutes : opts.now;
+    const draft = d.correios.draft;
+    const orderId = opts.orderId || (draft && draft.orderId);
+    if (!orderId) return { ok: false, reason: 'nenhum pedido selecionado' };
+    if (!draft || draft.orderId !== orderId || !draft.packed) return { ok: false, reason: 'prepare e embale o pedido antes de despachar' };
+    const o = d.store.orders.find(x => x.id === orderId);
+    if (!o || o.status !== 'open') return { ok: false, reason: 'pedido já encerrado' };
+    if (now > o.expiresAt) return { ok: false, reason: 'pedido expirado' };
+    if (d.stock.pacotes < o.packs) return { ok: false, reason: 'pacotes insuficientes' };
+    const pack = PACKAGING.find(p => p.id === draft.packagingId) || packagingById('caixa');
+    if (pack.maxPacks < o.packs) return { ok: false, reason: 'embalagem não comporta o pedido' };
+    const pv = this.previewShipping(orderId, Object.assign({}, opts, { now }));
+    if (!pv.ok) return pv;
+    const fee = pv.fee + pack.fee;
+    const payout = Math.max(0, o.total - fee);
+    d.stock.pacotes -= o.packs;
+    o.status = 'shipped';
+    o.shippedAt = now;
+    o.payout = payout;
+    d.shipping.seq++;
+    d.shipping.history.unshift({
+      id: 'ship_' + d.shipping.seq, orderId: o.id, title: o.title, buyer: o.buyer, packs: o.packs,
+      payout, fee, risk: pv.risk, safe: pv.safe && pack.protection >= 60, at: this.clock(), atMin: now,
+      packaging: pack.id
+    });
+    if (d.shipping.history.length > 12) d.shipping.history.length = 12;
+    d.stats.shipments = (d.stats.shipments || 0) + 1;
+    d.flags.shippedOnce = true;
+    d.flags.correiosInteractiveDone = true;
+    d.flags.m5Dispatched = true;
+    const listing = d.store.listings.find(l => l.id === o.listingId);
+    if (listing) listing.sales = (listing.sales || 0) + 1;
+    d.store.sales++;
+    d.store.revenue += payout;
+    this.addMoney(payout, 'Correios · ' + o.title);
+    if (pv.riskHeat > 0) this.addHeat(pv.riskHeat);
+    if (pv.riskFed > 0) this.addFedRisk(pv.riskFed);
+    d.correios.seq++;
+    const shipment = {
+      id: 'cr_' + d.correios.seq, orderId: o.id, title: o.title, buyer: o.buyer, packs: o.packs,
+      packaging: pack.id, packagingName: pack.name, protection: pack.protection,
+      fee, payout, risk: pv.risk, usedGloves: !!draft.usedGloves, safe: pv.safe && pack.protection >= 60,
+      status: 'preparado', stage: 'preparado', createdAt: now, nextStageAt: now + 5,
+      incident: null, forcedIncident: opts.forceIncident || opts.incidentId || null,
+      history: [{ stage: 'preparado', at: this.clock(), atMin: now, text: 'Pedido embalado (' + pack.name + ')' }]
+    };
+    d.correios.shipments.unshift(shipment);
+    if (d.correios.shipments.length > 24) {
+      const old = d.correios.shipments.find(s => s.status === 'entregue' || s.status === 'perdido');
+      if (old) d.correios.shipments.splice(d.correios.shipments.indexOf(old), 1);
+    }
+    d.correios.draft = null;
+    this.emit('shipping');
+    this.emit('store');
+    this.emit('correios');
+    this.checkMissions();
+    return {
+      ok: true, shipment, payout, fee, baseFee: pv.fee, packagingFee: pack.fee,
+      risk: pv.risk, heat: pv.riskHeat, fed: pv.riskFed, safe: shipment.safe, buyer: o.buyer, order: o
+    };
+  }
+
+  _rollCorreiosIncident(shipment, now, res) {
+    let hit = false;
+    let def = null;
+    if (shipment.forcedIncident) {
+      hit = true;
+      if (typeof shipment.forcedIncident === 'string') def = incidentDefById(shipment.forcedIncident);
+      else def = CORREIOS_INCIDENTS[0];
+    } else {
+      const chance = Math.max(0.03, Math.min(0.6, (shipment.risk + 22 - shipment.protection) / 100));
+      hit = Math.random() < chance;
+      if (hit) def = CORREIOS_INCIDENTS[Math.floor(Math.random() * CORREIOS_INCIDENTS.length) % CORREIOS_INCIDENTS.length];
+    }
+    if (!hit) return false;
+    shipment.forcedIncident = null;
+    shipment.status = 'incidente';
+    shipment.stage = 'incidente';
+    shipment.incident = { defId: def.id, title: def.title, desc: def.desc, openedAt: now, resolved: false };
+    shipment.history.push({ stage: 'incidente', at: this.clock(), atMin: now, text: def.title });
+    if (res && res.correiosUpdates) res.correiosUpdates.push({ type: 'incident', shipmentId: shipment.id, title: def.title });
+    return true;
+  }
+
+  _advanceCorreios(now, res) {
+    const d = this.data;
+    let changed = false;
+    for (const sh of d.correios.shipments) {
+      if (sh.status === 'entregue' || sh.status === 'perdido' || sh.status === 'incidente') continue;
+      let guard = 0;
+      while (guard++ < 5 && sh.nextStageAt <= now) {
+        const due = sh.nextStageAt;
+        if (sh.status === 'preparado') {
+          if (this._rollCorreiosIncident(sh, due, res)) { changed = true; break; }
+          sh.status = 'triagem'; sh.stage = 'triagem';
+          sh.history.push({ stage: 'triagem', at: this.clock(), atMin: due });
+          sh.nextStageAt = due + 15;
+          if (res && res.correiosUpdates) res.correiosUpdates.push({ type: 'tracking', shipmentId: sh.id, stage: 'triagem' });
+          changed = true;
+        } else if (sh.status === 'triagem') {
+          sh.status = 'em rota'; sh.stage = 'em rota';
+          sh.history.push({ stage: 'em rota', at: this.clock(), atMin: due });
+          sh.nextStageAt = due + 25;
+          if (res && res.correiosUpdates) res.correiosUpdates.push({ type: 'tracking', shipmentId: sh.id, stage: 'em rota' });
+          changed = true;
+        } else if (sh.status === 'em rota') {
+          sh.status = 'entregue'; sh.stage = 'entregue'; sh.deliveredAt = due;
+          sh.history.push({ stage: 'entregue', at: this.clock(), atMin: due });
+          this.addRep(1);
+          if (res && res.correiosUpdates) res.correiosUpdates.push({ type: 'delivered', shipmentId: sh.id, title: sh.title });
+          changed = true;
+          break;
+        } else break;
+      }
+    }
+    return changed;
+  }
+
+  pendingCorreiosIncidents() {
+    return this.data.correios.shipments.filter(s => s.incident && !s.incident.resolved);
+  }
+
+  resolveCorreiosIncident(shipmentId, choiceId, nowMin) {
+    const d = this.data;
+    const sh = d.correios.shipments.find(x => x.id === shipmentId);
+    if (!sh) return { ok: false, reason: 'envio não existe' };
+    if (!sh.incident || sh.incident.resolved) return { ok: false, reason: 'sem incidente pendente' };
+    const def = incidentDefById(sh.incident.defId);
+    const ch = def.choices.find(c => c.id === choiceId);
+    if (!ch) return { ok: false, reason: 'escolha inválida' };
+    if (typeof ch.money === 'number' && ch.money < 0 && d.player.money + ch.money < 0) {
+      return { ok: false, reason: 'saldo insuficiente' };
+    }
+    const now = nowMin == null ? d.time.minutes : nowMin;
+    sh.incident.resolved = true;
+    sh.incident.choiceId = ch.id;
+    sh.incident.result = ch.result;
+    sh.incident.resolvedAt = now;
+    d.correios.incidentSeq++;
+    if (ch.money) this.addMoney(ch.money, 'Correios · ' + def.title);
+    if (ch.rep) this.addRep(ch.rep);
+    if (ch.integrity) this._applySiteIntegrity(ch.integrity, now);
+    if (ch.outcome === 'resolvido') {
+      sh.status = 'em rota'; sh.stage = 'em rota';
+      sh.history.push({ stage: 'em rota', at: this.clock(), atMin: now, text: 'Incidente resolvido: ' + def.title });
+      sh.nextStageAt = now + 10;
+    } else {
+      sh.status = 'perdido'; sh.stage = 'perdido'; sh.resolvedAt = now;
+      sh.history.push({ stage: 'perdido', at: this.clock(), atMin: now, text: def.title });
+    }
+    d.m5.incidents.unshift({
+      id: 'inc_' + d.correios.incidentSeq, shipmentId: sh.id, defId: def.id, title: def.title,
+      choiceId: ch.id, outcome: ch.outcome, result: ch.result, at: this.clock(), atMin: now
+    });
+    if (d.m5.incidents.length > 10) d.m5.incidents.length = 10;
+    this.emit('correios');
+    this.emit('store');
+    this.checkMissions();
+    return { ok: true, outcome: ch.outcome, result: ch.result, shipment: sh };
+  }
+
+  // ================= M5: MISSÕES =================
+  activeMission() {
+    const done = this.data.m5.missions.completed;
+    return MISSIONS.find(m => !done.includes(m.id)) || null;
+  }
+
+  _missionStepDone(check) {
+    const d = this.data;
+    if (!check) return false;
+    if (check === 'packedOnce') return this.flag('packedOnce');
+    if (check === 'deliveredOnce') return this.flag('deliveredOnce');
+    if (check === 'listingCreated') return this.flag('listingCreated');
+    if (check === 'dispatchDone') return this.flag('correiosInteractiveDone') || this.flag('m5Dispatched');
+    if (check === 'hasUpgrade') {
+      return OWN_SITES.some(s => {
+        const st = d.ownSites[s.id];
+        return st && st.unlocked && Object.keys(st.upgrades || {}).length > 0;
+      });
+    }
+    if (check === 'allSitesUnlocked') return OWN_SITES.every(s => d.ownSites[s.id] && d.ownSites[s.id].unlocked);
+    if (check === 'm5DisputeResolved') return this.flag('m5DisputeResolved') || d.m5.disputedResolved > 0;
+    if (check.startsWith('hasUpgrade:')) {
+      const up = check.slice('hasUpgrade:'.length);
+      return OWN_SITES.some(s => {
+        const st = d.ownSites[s.id];
+        return st && st.unlocked && st.upgrades && st.upgrades[up];
+      });
+    }
+    if (check.startsWith('site:')) {
+      const parts = check.split(':');
+      if (parts[2] === 'unlocked') {
+        const st = d.ownSites[parts[1]];
+        return !!(st && st.unlocked);
+      }
+    }
+    const m = /^([a-zA-Z]+)>=(-?\d+(?:\.\d+)?)$/.exec(check);
+    if (m) {
+      const key = m[1], n = Number(m[2]);
+      if (key === 'defenseResolved') return d.m5.defenseResolved >= n;
+      if (key === 'occResolved') return d.m5.occurrencesResolved >= n;
+      if (key === 'siteIntegrityMax') {
+        let max = 0;
+        for (const s of OWN_SITES) {
+          if (d.ownSites[s.id] && d.ownSites[s.id].unlocked) max = Math.max(max, d.ownSites[s.id].integrity);
+        }
+        return max >= n;
+      }
+      if (key === 'money') return d.player.money >= n;
+    }
+    return this.flag(check);
+  }
+
+  missionProgress(mission) {
+    const m = mission || this.activeMission();
+    if (!m) return null;
+    const steps = m.steps.map(s => ({ id: s.id, label: s.label, hint: s.hint, done: this._missionStepDone(s.check) }));
+    return { mission: m, steps, done: steps.every(s => s.done) };
+  }
+
+  checkMissions() {
+    const d = this.data;
+    const completedNow = [];
+    if (!d.m5.enabled) return completedNow;
+    let guard = 0;
+    while (guard++ < MISSIONS.length + 1) {
+      const m = this.activeMission();
+      if (!m) break;
+      const prog = this.missionProgress(m);
+      if (!prog || !prog.done) break;
+      d.m5.missions.completed.push(m.id);
+      d.m5.missions.activeId = null;
+      if (m.reward) {
+        if (m.reward.money) this.addMoney(m.reward.money, 'Missão · ' + m.title);
+        if (m.reward.rep) this.addRep(m.reward.rep);
+        if (m.reward.unlockSite) this.unlockOwnSite(m.reward.unlockSite, { silent: true });
+      }
+      d.m5.missions.history.unshift({
+        id: m.id, chapter: m.chapter, title: m.title, reward: m.reward ? m.reward.text : '',
+        at: this.clock(), atMin: d.time.minutes
+      });
+      if (d.m5.missions.history.length > 12) d.m5.missions.history.length = 12;
+      completedNow.push(m);
+      this.emit('mission');
+    }
+    if (completedNow.length) {
+      this.emit('ownsites');
+      this.emit('rep');
+    }
+    return completedNow;
+  }
+
+  // ================= M5: PASSO A PASSO DO TEMPO =================
+  _processM5(now, start, delta, res) {
+    const d = this.data, m5 = d.m5;
+    if (!m5.nextDefenseAt) m5.nextDefenseAt = now + 20;
+    if (!m5.nextOccurrenceAt) m5.nextOccurrenceAt = now + 25;
+
+    // 1) alertas de defesa expirados e novos alertas
+    for (const al of m5.alerts) {
+      if (!al.resolved && now >= al.expiresAt) {
+        this._expireDefenseAlert(al, now);
+        res.defenseExpired.push(al);
+      }
+    }
+    m5.alerts = m5.alerts.filter(a => !a.resolved || (now - (a.resolvedAt == null ? now : a.resolvedAt)) < 60);
+    let guard = 0;
+    while (now >= m5.nextDefenseAt && guard++ < 3) {
+      const hasSites = OWN_SITES.some(s => d.ownSites[s.id] && d.ownSites[s.id].unlocked);
+      if (hasSites && this.activeDefenseAlerts(now).length < 3) {
+        const al = this.spawnDefenseAlert({ now, force: true });
+        if (al) res.defenseSpawned.push(al);
+      }
+      m5.nextDefenseAt = now + 42 + (m5.alertSeq % 4) * 9;
+    }
+
+    // 2) ocorrências recorrentes: expiram e surgem
+    for (const occ of [...m5.occurrences.pending]) {
+      if (!occ.resolved && now >= occ.expiresAt) {
+        this._expireOccurrence(occ, now);
+        res.occurrencesExpired.push(occ);
+      }
+    }
+    guard = 0;
+    while (now >= m5.nextOccurrenceAt && guard++ < 2) {
+      const pendingCount = this.activeOccurrences(now).length;
+      if (pendingCount < 2) {
+        const occ = this.spawnOccurrence({ now, force: true });
+        if (occ) res.occurrencesSpawned.push(occ);
+      }
+      m5.nextOccurrenceAt = now + 34 + (m5.occurrences.seq % 3) * 11;
+    }
+
+    // 3) sites próprios: renda passiva, recuperação e fim de queda temporária
+    for (const def of OWN_SITES) {
+      const st = d.ownSites[def.id];
+      if (!st || !st.unlocked) continue;
+      const due = st.downtimeUntil == null ? -1 : st.downtimeUntil;
+      if (due > 0 && now >= due) {
+        st.downtimeUntil = -1;
+        if (st.integrity > 0) st.online = true;
+      }
+      if (!this.siteOnline(def.id, now)) continue;
+      if (st.integrity < 100) {
+        const heal = delta * (st.upgrades && st.upgrades.backup ? 0.18 : 0.04);
+        st.integrity = Math.min(100, st.integrity + heal);
+      }
+      if (st.integrity > 50) {
+        const raw = def.incomePerHour * delta / 60 + (st.incomeFrac || 0);
+        const whole = Math.floor(raw);
+        st.incomeFrac = raw - whole;
+        if (whole > 0) {
+          st.totalIncome += whole;
+          this.addMoney(whole, 'Site · ' + def.name);
+          res.passiveIncome += whole;
+        }
+      }
+    }
+
+    // 4) rastreio dos envios dos Correios
+    this._advanceCorreios(now, res);
+
+    this.checkMissions();
   }
 
   toJSON() { return this.data; }

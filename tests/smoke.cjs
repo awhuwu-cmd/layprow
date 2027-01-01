@@ -2778,6 +2778,883 @@ function findBtn(root, re) {
     ok(fsMod.isFullscreen() === false && fsMod.fullscreenSupported() === false, 'sem API de tela cheia volta a ser no-op');
   } catch (e) { ok(false, 'M4 tela cheia: ' + errMsg(e)); }
 
+  // ======================================================================
+  // ============ M5: OPERAÇÃO, DEFESA E CAMPANHA ========================
+  // ======================================================================
+  const m5 = await import('../src/data/m5.js');
+  const withRandom = (v, fn) => {
+    const old = Math.random;
+    Math.random = () => v;
+    try { return fn(); } finally { Math.random = old; }
+  };
+  const mkM5State = (t = 1300) => {
+    const s = new GameState();
+    s.data.time.minutes = t;
+    s.data.lastProcessedMin = t;
+    s.data.market.nextEventAt = 99999;
+    s.data.gear.gloves = true;
+    s.data.gear.camera = true;
+    s.data.stock.pacotes = 12;
+    return s;
+  };
+  const mkM5Ready = (t = 1300) => {
+    const s = mkM5State(t);
+    s.enableM5();
+    s.data.m5.nextDefenseAt = 99999;
+    s.data.m5.nextOccurrenceAt = 99999;
+    return s;
+  };
+  const mkM5Seller = (t = 1400) => {
+    const s = mkM5State(t);
+    s.enableM5();
+    s.data.m5.nextDefenseAt = 99999;
+    s.data.m5.nextOccurrenceAt = 99999;
+    return s;
+  };
+  const mkM5Listing = (s, title, price, packs) => withRandom(0, () => {
+    const ph = s.takePhoto();
+    const ls = s.createListing({ title, price, packs, photoId: ph.photo.id });
+    const ord = s.spawnBuyerOrder(ls.listing.id, s.data.time.minutes);
+    return { photo: ph.photo, listing: ls.listing, order: ord };
+  });
+  const mkM5IncidentState = (defId) => {
+    const s = mkM5Seller(1400);
+    const l = mkM5Listing(s, 'Lote Terminal', 50, 1);
+    s.checkCorreiosOrder(l.order.id);
+    s.packCorreiosOrder(l.order.id, { packagingId: 'caixa' });
+    s.confirmCorreiosShipment({ orderId: l.order.id, now: 1400, camerasOn: false, forceIncident: defId || 'extravio' });
+    withRandom(0.99999, () => s.processTime(1405));
+    s.data.time.minutes = 1405;
+    return s;
+  };
+  const mkUiCtx = (state) => {
+    const spy = makeAudioSpy(), toasts = [];
+    return { ctx: { state, audio: spy, actions: { toast: (text, opts) => toasts.push({ text, opts }) } }, spy, toasts };
+  };
+
+  section('M5 — ativação, normalização e saves');
+  try {
+    const fresh = new GameState();
+    ok(fresh.data.version === 3 && fresh.data.m5.enabled === false && fresh.data.m5.rep === 0, 'save novo mantém versão 3 e M5 desligado até ativar');
+    ok(m5.OWN_SITES.every(def => fresh.data.ownSites[def.id] && fresh.data.ownSites[def.id].unlocked === false), 'os 3 sites próprios começam bloqueados');
+    fresh.data.market.nextEventAt = 99999;
+    const resOff = fresh.processTime(1360);
+    ok(resOff.defenseSpawned.length === 0 && resOff.occurrencesSpawned.length === 0 && resOff.passiveIncome === 0 && fresh.data.player.money === 1240, 'processTime sem M5 não spawna defesa/evento nem paga renda passiva');
+    const sEn = mkM5State(1300);
+    const en1 = sEn.enableM5();
+    ok(en1.ok && en1.already === false && sEn.data.m5.enabled === true, 'enableM5 ativa a central');
+    ok(sEn.data.ownSites.loja.unlocked && sEn.data.ownSites.loja.online && sEn.data.ownSites.loja.integrity === 100, 'loja Lok3s Supply desbloqueada e online ao ativar');
+    ok(sEn.data.m5.nextDefenseAt === 1325 && sEn.data.m5.nextOccurrenceAt === 1330, 'primeiro alerta em +25 min e primeira ocorrência em +30 min');
+    ok(sEn.activeMission() && sEn.activeMission().id === 'm1_giro', 'campanha M5 começa no capítulo 1');
+    const en2 = sEn.enableM5();
+    ok(en2.ok && en2.already === true, 'enableM5 é idempotente');
+    ok(sEn.data.ownSites.nodulo.unlocked === false && sEn.data.ownSites.radio.unlocked === false, 'Nó 04 e Rádio seguem bloqueados no início');
+
+    const old = defaultState();
+    delete old.ownSites; delete old.m5; delete old.correios;
+    const oldNorm = new GameState(old);
+    ok(oldNorm.data.version === 3 && oldNorm.data.m5.enabled === false && oldNorm.data.m5.rep === 0, 'save antigo sem M5 é normalizado para versão 3 com M5 desligado');
+    ok(m5.OWN_SITES.every(def => oldNorm.data.ownSites[def.id]) && Array.isArray(oldNorm.data.correios.shipments) && oldNorm.data.correios.draft === null, 'normalização cria sites, correios e rascunho vazio');
+    const bad = defaultState();
+    bad.m5.rep = 500;
+    bad.ownSites.loja.integrity = 250;
+    bad.ownSites.nodulo.integrity = -20;
+    bad.ownSites.nodulo.online = 'x';
+    bad.ownSites.radio.integrity = 'x';
+    bad.m5.alerts = null; bad.m5.occurrences = null; bad.m5.missions = { completed: null, history: null };
+    const badNorm = new GameState(bad);
+    ok(badNorm.data.m5.rep === 100, 'reputação limitada a 100');
+    ok(badNorm.data.ownSites.loja.integrity === 100, 'integridade limitada a 100');
+    ok(badNorm.data.ownSites.nodulo.integrity === 0 && badNorm.data.ownSites.nodulo.online === false, 'integridade negativa vira 0 e online inválido vira offline');
+    ok(badNorm.data.ownSites.radio.integrity === 100, 'integridade não numérica vira 100');
+    ok(Array.isArray(badNorm.data.m5.alerts) && Array.isArray(badNorm.data.m5.occurrences.pending) && Array.isArray(badNorm.data.m5.missions.completed), 'listas corrompidas de M5 são recriadas');
+    const neg = defaultState(); neg.m5.rep = -500;
+    ok(new GameState(neg).data.m5.rep === 0, 'reputação negativa limitada a 0');
+    ok(sEn.unlockOwnSite('nao_existe').ok === false && sEn.unlockOwnSite('nao_existe').reason === 'site desconhecido', 'unlockOwnSite rejeita site desconhecido');
+    const u1 = sEn.unlockOwnSite('nodulo');
+    const u2 = sEn.unlockOwnSite('nodulo');
+    ok(u1.ok && !u1.already && u2.ok && u2.already && sEn.data.ownSites.nodulo.unlocked, 'unlockOwnSite manual desbloqueia uma vez e depois informa already');
+  } catch (e) { ok(false, 'M5 ativação: ' + errMsg(e)); }
+
+  section('M5 — reputação, renda passiva, integridade e melhorias');
+  try {
+    const s = mkM5Ready(1300);
+    ok(s.progressionLevel().label === 'INICIANTE' && s.repProgress().nextLabel === 'AUTÔNOMO' && s.repProgress().nextAt === 6, 'reputação 0: INICIANTE e próximo nível AUTÔNOMO em 6');
+    s.addRep(4);
+    ok(s.data.ownSites.nodulo.unlocked === true && s.data.ownSites.radio.unlocked === false, 'reputação 4 desbloqueia o Nó 04');
+    s.addRep(2);
+    ok(s.progressionLevel().label === 'AUTÔNOMO', 'reputação 6 vira AUTÔNOMO');
+    s.addRep(4);
+    ok(s.data.ownSites.radio.unlocked === true && s.reputation() === 10, 'reputação 10 desbloqueia a Rádio Rua 9');
+    s.addRep(4);
+    ok(s.progressionLevel().label === 'OPERADOR', 'reputação 14 vira OPERADOR');
+    s.addRep(12);
+    ok(s.progressionLevel().label === 'REFERÊNCIA', 'reputação 26 vira REFERÊNCIA');
+    s.addRep(14);
+    ok(s.progressionLevel().label === 'LENDA DA RUA 9' && s.progressionLevel().level === 5, 'reputação 40 vira LENDA DA RUA 9 (nível 5)');
+    s.addRep(500);
+    ok(s.reputation() === 100 && s.repProgress().nextLabel === 'NÍVEL MÁXIMO', 'reputação máxima 100 e rótulo NÍVEL MÁXIMO');
+    s.addRep(-500);
+    ok(s.reputation() === 0 && s.progressionLevel().level === 1, 'reputação volta a 0 sem ficar negativa');
+
+    const inc1 = mkM5Ready(1300);
+    const r60 = inc1.processTime(1360);
+    ok(r60.passiveIncome === 20 && inc1.data.player.money === 1260 && inc1.data.ownSites.loja.totalIncome === 20, 'loja online rende R$ 20 em 60 min de jogo');
+    const inc2 = mkM5Ready(1300);
+    inc2.unlockOwnSite('nodulo');
+    const r30 = inc2.processTime(1330);
+    ok(r30.passiveIncome === 17 && inc2.data.player.money === 1257, 'loja + Nó 04 rendem 10 + 7 em 30 min');
+    const dmgHeal = mkM5Ready(1300);
+    dmgHeal._damageOwnSite('loja', 60);
+    ok(dmgHeal.data.ownSites.loja.integrity === 40, 'dano de 60 reduz integridade para 40');
+    const r5 = dmgHeal.processTime(1305);
+    ok(Math.abs(dmgHeal.data.ownSites.loja.integrity - 40.2) < 1e-9 && r5.passiveIncome === 0 && dmgHeal.data.player.money === 1240, 'site com integridade ≤50 recupera 0,04/min e não rende');
+    const r50 = dmgHeal.processTime(1355);
+    ok(Math.abs(dmgHeal.data.ownSites.loja.integrity - 42.2) < 1e-9 && r50.passiveIncome === 0, 'recuperação lenta continua sem renda em integridade baixa');
+    const bk = mkM5Ready(1300);
+    bk._damageOwnSite('loja', 60);
+    const bu = bk.buySiteUpgrade('loja', 'backup');
+    ok(bu.ok && bk.data.player.money === 1090 && bk.data.ownSites.loja.integrity === 50, 'Backup automático custa R$ 150 e soma +10 de integridade');
+    const r10 = bk.processTime(1310);
+    ok(Math.abs(bk.data.ownSites.loja.integrity - 51.8) < 1e-9 && r10.passiveIncome === 3 && bk.data.player.money === 1093, 'com backup recupera 0,18/min e volta a render ao passar de 50%');
+
+    const off = mkM5Ready(1300);
+    const dealt = off._damageOwnSite('loja', 150);
+    ok(dealt === 100 && off.data.ownSites.loja.integrity === 0 && off.data.ownSites.loja.online === false && off.data.ownSites.loja.downtimeUntil === 1360, 'site zerado fica offline e com queda até +60 min');
+    off.processTime(1360);
+    ok(off.data.ownSites.loja.downtimeUntil === -1 && off.data.ownSites.loja.online === false && !off.siteOnline('loja', 1360), 'fim da queda temporária não religa site zerado');
+    const rst = off.restoreOwnSite('loja');
+    ok(rst.ok && rst.cost === 40 && off.data.player.money === 1200 && off.data.ownSites.loja.integrity === 75 && off.siteOnline('loja', 1360), 'recuperar site custa R$ 40 e devolve integridade 75 online');
+    const poor = mkM5Ready(1300);
+    poor.data.player.money = 20;
+    poor._damageOwnSite('loja', 100);
+    const rstPoor = poor.restoreOwnSite('loja');
+    ok(rstPoor.ok && rstPoor.cost === 0 && poor.data.player.money === 20 && poor.data.ownSites.loja.integrity === 75, 'sem R$ 40 a recuperação é gratuita');
+    const bkR = mkM5Ready(1300);
+    bkR.data.player.money = 500;
+    bkR.buySiteUpgrade('loja', 'backup');
+    bkR._damageOwnSite('loja', 100);
+    const rstBk = bkR.restoreOwnSite('loja');
+    ok(rstBk.ok && bkR.data.player.money === 310 && bkR.data.ownSites.loja.integrity === 100, 'site com backup recupera até 100% por R$ 40');
+    const er = mkM5Ready(1300);
+    ok(er.buySiteUpgrade('nodulo', 'escudo').reason === 'site não desbloqueado', 'melhoria em site bloqueado é recusada');
+    ok(er.buySiteUpgrade('loja', 'nao_existe').reason === 'melhoria inválida', 'melhoria inválida é recusada');
+    ok(er.buySiteUpgrade('loja', 'escudo').ok && er.buySiteUpgrade('loja', 'escudo').reason === 'melhoria já instalada', 'melhoria não pode ser comprada duas vezes');
+    er.data.player.money = 0;
+    ok(er.buySiteUpgrade('loja', 'backup').reason === 'saldo insuficiente', 'melhoria sem saldo é recusada');
+  } catch (e) { ok(false, 'M5 renda: ' + errMsg(e)); }
+
+  section('M5 — defesa dos sites, respostas, custos e expiração');
+  try {
+    const dis = mkM5State(1290);
+    dis.unlockOwnSite('loja');
+    ok(dis.spawnDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' }) === null, 'spawnDefenseAlert não cria alerta com M5 desligado');
+    const disForce = dis.triggerDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    ok(disForce && disForce.id === 'al_1', 'triggerDefenseAlert força alerta mesmo com M5 desligado');
+    const s = mkM5Ready(1290);
+    const al = s.spawnDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    ok(al && al.id === 'al_1' && al.severity === 2 && al.expiresAt === 1335, 'alerta de botnet: severidade 2 e janela de 45 min');
+    ok(s.spawnDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'nodulo' }) === null, 'alerta não é criado para site bloqueado');
+    const sLim = mkM5Ready(1290);
+    const l1 = sLim.spawnDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    const l2 = sLim.spawnDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    const l3 = sLim.spawnDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    ok(!!l1 && !!l2 && !!l3 && sLim.spawnDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' }) === null, 'limite de 3 alertas ativos sem forçar');
+    const l4 = sLim.triggerDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    ok(l4 && l4.id === 'al_4', 'triggerDefenseAlert ignora o limite de 3');
+    const r = s.resolveDefenseAlert('al_1', 'mitigar', 1290);
+    ok(r.ok && r.grade === 'best' && r.damage === 7 && r.downtimeMin === 6 && r.rep === 2 && r.counterUsed === false, 'mitigar sem escudo: dano 7, queda 6 min, +2 rep, sem contra-medida');
+    ok(s.data.ownSites.loja.integrity === 93 && s.data.ownSites.loja.downtimeUntil === 1296, 'dano e queda aplicados ao site');
+    ok(!s.siteOnline('loja', 1290) && s.siteOnline('loja', 1296), 'site fica fora do ar durante a queda e volta ao fim');
+    const sC = mkM5Ready(1290);
+    sC.buySiteUpgrade('loja', 'escudo');
+    sC.triggerDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    const rc = sC.resolveDefenseAlert('al_1', 'mitigar', 1290);
+    ok(rc.ok && rc.grade === 'best' && rc.damage === 2 && rc.downtimeMin === 0 && rc.rep === 2 && rc.counterUsed === true, 'mitigar com escudo: dano 2, sem queda, +2 rep e contra-medida usada');
+    ok(sC.data.ownSites.loja.integrity === 98 && sC.data.ownSites.loja.downtimeUntil === -1 && sC.siteOnline('loja', 1290), 'escudo evita a queda');
+    const sOk = mkM5Ready(1290);
+    sOk.triggerDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    const rok = sOk.resolveDefenseAlert('al_1', 'modo_leve', 1290);
+    ok(rok.ok && rok.grade === 'ok' && rok.damage === 11 && rok.downtimeMin === 15 && rok.rep === 0 && sOk.data.ownSites.loja.integrity === 89 && sOk.data.ownSites.loja.downtimeUntil === 1305, 'modo leve: dano 11, queda 15 min e sem reputação');
+    const sBad = mkM5Ready(1290);
+    sBad.addRep(5);
+    sBad.triggerDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    const rbad = sBad.resolveDefenseAlert('al_1', 'ignorar', 1290);
+    ok(rbad.ok && rbad.grade === 'bad' && rbad.damage === 16 && rbad.downtimeMin === 25 && rbad.rep === -1 && sBad.reputation() === 4, 'ignorar: dano 16, queda 25 e −1 de reputação');
+    ok(sBad.data.ownSites.loja.integrity === 84 && sBad.data.ownSites.loja.downtimeUntil === 1315, 'ignorar derruba integridade e site');
+    const er = mkM5Ready(1290);
+    ok(er.resolveDefenseAlert('al_999', 'mitigar').reason === 'alerta não existe ou já foi resolvido', 'resolver alerta inexistente é recusado');
+    er.triggerDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    ok(er.resolveDefenseAlert('al_1', 'voar').reason === 'resposta inválida', 'opção desconhecida é recusada');
+    ok(er.activeDefenseAlerts(1290).length === 1, 'alerta continua ativo depois de resposta inválida');
+
+    const sD = mkM5Ready(1290);
+    const dsp = sD.triggerDefenseAlert({ now: 1290, threatId: 'disputa', siteId: 'loja' });
+    ok(dsp.severity === 1 && dsp.expiresAt === 1330, 'disputa digital: severidade 1 e janela de 40 min');
+    sD.data.player.money = 5;
+    ok(sD.resolveDefenseAlert('al_1', 'cupom', 1290).reason === 'saldo insuficiente', 'cupom sem saldo é recusado');
+    ok(sD.activeDefenseAlerts(1290).length === 1, 'alerta de disputa permanece ativo após saldo insuficiente');
+    sD.data.player.money = 30;
+    const rcup = sD.resolveDefenseAlert('al_1', 'cupom', 1290);
+    ok(rcup.ok && rcup.grade === 'ok' && rcup.damage === 4 && rcup.downtimeMin === 0 && sD.data.player.money === 20 && sD.data.ownSites.loja.integrity === 96, 'cupom custa R$ 10 e resolve com dano 4');
+    ok(sD.data.m5.disputedResolved === 1 && sD.flag('m5DisputeResolved') === true, 'disputa resolvida marca contador e flag');
+    const sD2 = mkM5Ready(1290);
+    sD2.triggerDefenseAlert({ now: 1290, threatId: 'disputa', siteId: 'loja' });
+    const rresp = sD2.resolveDefenseAlert('al_1', 'responder', 1290);
+    ok(rresp.ok && rresp.damage === 3 && rresp.rep === 1 && sD2.data.ownSites.loja.integrity === 97 && sD2.data.m5.disputedResolved === 1, 'responder disputa: dano 3 e +1 rep');
+    const sV = mkM5Ready(1290);
+    sV.buySiteUpgrade('loja', 'backup');
+    sV.triggerDefenseAlert({ now: 1290, threatId: 'vazamento', siteId: 'loja' });
+    const rv = sV.resolveDefenseAlert('al_1', 'restaurar', 1290);
+    ok(rv.ok && rv.grade === 'best' && rv.counterUsed === true && rv.damage === 3 && rv.downtimeMin === 0 && rv.rep === 3 && sV.data.ownSites.loja.integrity === 97, 'vazamento com backup: dano 3, +3 rep e contra-medida usada');
+    const sDes = mkM5Ready(1290);
+    sDes.triggerDefenseAlert({ now: 1290, threatId: 'desfiguracao', siteId: 'loja' });
+    const rdes = sDes.resolveDefenseAlert('al_1', 'recriar', 1290);
+    ok(rdes.ok && rdes.grade === 'ok' && rdes.damage === 14 && rdes.downtimeMin === 18 && sDes.data.ownSites.loja.integrity === 86 && sDes.data.ownSites.loja.downtimeUntil === 1308 && sDes.data.player.money === 1220, 'recriar página custa R$ 20: dano 14 e queda 18 min');
+    const sDesP = mkM5Ready(1290);
+    sDesP.data.player.money = 5;
+    sDesP.triggerDefenseAlert({ now: 1290, threatId: 'desfiguracao', siteId: 'loja' });
+    ok(sDesP.resolveDefenseAlert('al_1', 'recriar', 1290).reason === 'saldo insuficiente' && sDesP.data.player.money === 5, 'recriar sem saldo é recusado sem cobrar');
+
+    const sExp = mkM5Ready(1290);
+    sExp.addRep(5);
+    sExp.triggerDefenseAlert({ now: 1290, threatId: 'botnet', siteId: 'loja' });
+    const rExp = sExp.processTime(1335);
+    ok(rExp.defenseExpired.length === 1 && rExp.defenseExpired[0].id === 'al_1', 'alerta expirado é registrado no resultado do tempo');
+    ok(sExp.data.ownSites.loja.integrity === 84 && sExp.data.ownSites.loja.downtimeUntil === 1360 && sExp.reputation() === 4, 'expiração: dano 16, queda até 1360 e −1 rep');
+    ok(rExp.passiveIncome === 10 && sExp.data.player.money === 1250, 'loja em queda não rende; Nó 04 rende R$ 10 em 45 min');
+    const hist0 = sExp.data.m5.defenseHistory[0];
+    ok(hist0 && hist0.grade === 'expired' && hist0.expired === true && hist0.damage === 16, 'histórico registra alerta expirado com dano');
+    const sAuto = mkM5Ready(1300);
+    sAuto.addRep(4);
+    sAuto.data.m5.nextDefenseAt = 1315;
+    const rAuto = withRandom(0, () => sAuto.processTime(1315));
+    ok(rAuto.defenseSpawned.length === 1 && rAuto.defenseSpawned[0].id === 'al_1' && rAuto.defenseSpawned[0].threatId === 'botnet' && rAuto.defenseSpawned[0].siteId === 'loja', 'tempo gera alerta automático no horário previsto');
+    ok(rAuto.defenseSpawned[0].expiresAt === 1360 && sAuto.data.m5.nextDefenseAt === 1366, 'alerta automático expira em +45 e próximo é agendado');
+    ok(rAuto.passiveIncome === 8 && sAuto.data.player.money === 1248, 'renda passiva de loja + Nó 04 em 15 min é R$ 8');
+  } catch (e) { ok(false, 'M5 defesa: ' + errMsg(e)); }
+
+  section('M5 — ocorrências recorrentes: elegibilidade, respostas e expiração');
+  try {
+    const base = mkM5Ready(1300);
+    ok(base._eligibleOccurrences().map(o => o.id).join(',') === 'oc_blitz,oc_rival,oc_energia', 'elegibilidade inicial: blitz, rival e energia');
+    const all = mkM5Ready(1300);
+    all.setFlag('shippedOnce', true); all.setFlag('listingCreated', true); all.setFlag('m5ContraRival', true);
+    all.setFlag('orderedSupplier', true); all.setFlag('repliedIris', true); all.setFlag('checkedFeed', true);
+    ok(all._eligibleOccurrences().map(o => o.id).join(',') === 'oc_blitz,oc_fiscal,oc_cliente,oc_rival,oc_retaliacao,oc_fornecedor,oc_iris,oc_nara,oc_disputa,oc_energia', 'flags liberam as 10 ocorrências na ordem do catálogo');
+    const lim = mkM5Ready(1300);
+    const o1 = lim.triggerOccurrence('oc_blitz', { now: 1300 });
+    const o2 = lim.triggerOccurrence('oc_blitz', { now: 1300 });
+    const o3 = lim.triggerOccurrence('oc_blitz', { now: 1300 });
+    ok(o1.id === 'oc_1' && o2.id === 'oc_2' && o3.id === 'oc_3', 'triggerOccurrence cria ids sequenciais');
+    ok(lim.spawnOccurrence({ defId: 'oc_blitz', now: 1300 }) === null, 'spawnOccurrence respeita o limite de 3 pendentes');
+    lim.resolveOccurrence('oc_1', 'encarar', 1300);
+    lim.resolveOccurrence('oc_2', 'encarar', 1300);
+    const s45 = lim.spawnOccurrence({ defId: 'oc_fiscal', now: 1300 });
+    ok(s45 && s45.id === 'oc_4' && s45.expiresAt === 1345, 'após resolver 2, nova ocorrência entra com janela própria (45 min)');
+    const dis = mkM5State(1300);
+    dis.unlockOwnSite('loja');
+    ok(dis.spawnOccurrence({ defId: 'oc_blitz', now: 1300 }) === null, 'spawnOccurrence não cria evento com M5 desligado');
+    const disO = dis.triggerOccurrence('oc_blitz', { now: 1300 });
+    ok(disO && disO.id === 'oc_1', 'triggerOccurrence força evento com M5 desligado');
+    ok(base.resolveOccurrence('oc_999', 'desviar').reason === 'evento não existe ou já foi resolvido', 'responder evento inexistente é recusado');
+    const b0 = mkM5Ready(1300);
+    const ob = b0.triggerOccurrence('oc_blitz', { now: 1300 });
+    ok(b0.resolveOccurrence(ob.id, 'voar').reason === 'escolha inválida', 'escolha desconhecida de evento é recusada');
+    ok(b0.activeOccurrences(1300).length === 1, 'evento continua ativo após escolha inválida');
+
+    const blitz = mkM5Ready(1300);
+    blitz.addHeat(10);
+    let ev = blitz.triggerOccurrence('oc_blitz', { now: 1300 });
+    const rb = blitz.resolveOccurrence(ev.id, 'desviar', 1300);
+    ok(rb.ok && blitz.data.heat === 6 && blitz.flag('m5DesviouBlitz') === true, 'blitz: desviar reduz calor 10 → 6 e marca flag');
+    ev = blitz.triggerOccurrence('oc_blitz', { now: 1300 });
+    const rb2 = blitz.resolveOccurrence(ev.id, 'encarar', 1300);
+    ok(rb2.ok && blitz.reputation() === 1 && blitz.data.m5.occurrencesResolved === 2, 'blitz: encarar soma +1 de reputação e conta ocorrência resolvida');
+    ev = blitz.triggerOccurrence('oc_blitz', { now: 1300 });
+    blitz.resolveOccurrence(ev.id, 'acelerar', 1300);
+    ok(blitz.data.heat === 14 && blitz.data.fedRisk === 2, 'blitz: acelerar soma calor +8 e risco federal +2');
+
+    const cli = mkM5Ready(1300);
+    ev = cli.triggerOccurrence('oc_cliente', { now: 1300 });
+    const rc = cli.resolveOccurrence(ev.id, 'reenvio', 1300);
+    ok(rc.ok && cli.data.player.money === 1205 && cli.reputation() === 2 && cli.data.m5.occurrencesResolved === 1, 'cliente: reenvio custa R$ 35 e rende +2 de reputação');
+    const cliP = mkM5Ready(1300);
+    cliP.data.player.money = 20;
+    ev = cliP.triggerOccurrence('oc_cliente', { now: 1300 });
+    ok(cliP.resolveOccurrence(ev.id, 'reenvio', 1300).reason === 'saldo insuficiente' && cliP.activeOccurrences(1300).length === 1, 'cliente: reenvio sem saldo é recusado e evento permanece');
+    const cliN = mkM5Ready(1300);
+    ev = cliN.triggerOccurrence('oc_cliente', { now: 1300 });
+    ok(cliN.resolveOccurrence(ev.id, 'explicar', 1300).ok && cliN.data.player.money === 1240 && cliN.reputation() === 0, 'cliente: explicar não altera dinheiro nem reputação');
+    const cliI = mkM5Ready(1300); cliI.addRep(5);
+    ev = cliI.triggerOccurrence('oc_cliente', { now: 1300 });
+    ok(cliI.resolveOccurrence(ev.id, 'ignorar', 1300).ok && cliI.reputation() === 3, 'cliente: ignorar reduz reputação em 2');
+
+    const riv = mkM5Ready(1300); riv.addRep(4);
+    riv.data.ownSites.loja.integrity = 80; riv.data.ownSites.nodulo.integrity = 80;
+    ev = riv.triggerOccurrence('oc_rival', { now: 1300 });
+    ok(riv.resolveOccurrence(ev.id, 'reforcar', 1300).ok && riv.data.player.money === 1215 && riv.data.ownSites.loja.integrity === 88 && riv.data.ownSites.nodulo.integrity === 88, 'rival: reforçar custa R$ 25 e soma +8 de integridade nos sites');
+    const rivC = mkM5Ready(1300);
+    ev = rivC.triggerOccurrence('oc_rival', { now: 1300 });
+    ok(rivC.resolveOccurrence(ev.id, 'contra', 1300).ok && rivC.data.player.money === 1300 && rivC.data.heat === 6 && rivC.flag('m5ContraRival') === true, 'rival: contra-ataque rende R$ 60, calor +6 e libera retaliação');
+    ok(rivC._eligibleOccurrences().some(o => o.id === 'oc_retaliacao'), 'contra-ataque torna a retaliação elegível');
+    const rivI = mkM5Ready(1300);
+    rivI.data.ownSites.loja.integrity = 80;
+    ev = rivI.triggerOccurrence('oc_rival', { now: 1300 });
+    ok(rivI.resolveOccurrence(ev.id, 'ignorar', 1300).ok && rivI.data.ownSites.loja.integrity === 72, 'rival: ignorar reduz 8 de integridade da loja');
+
+    const ret = mkM5Ready(1300); ret.addRep(4);
+    ev = ret.triggerOccurrence('oc_retaliacao', { now: 1300 });
+    ok(ret.resolveOccurrence(ev.id, 'defender', 1300).ok && ret.data.player.money === 1210 && ret.reputation() === 5 && ret.flag('m5DefendeuRetaliacao') === true, 'retaliação: defender custa R$ 30, dá +1 rep e marca flag');
+    ev = ret.triggerOccurrence('oc_retaliacao', { now: 1300 });
+    ok(ret.resolveOccurrence(ev.id, 'expor', 1300).ok && ret.reputation() === 7 && ret.data.heat === 3, 'retaliação: expor soma +2 rep e +3 calor');
+    const retI = mkM5Ready(1300); retI.addRep(5);
+    retI.data.ownSites.loja.integrity = 80; retI.data.ownSites.nodulo.integrity = 80;
+    ev = retI.triggerOccurrence('oc_retaliacao', { now: 1300 });
+    ok(retI.resolveOccurrence(ev.id, 'ignorar', 1300).ok && retI.reputation() === 4 && retI.data.ownSites.loja.integrity === 68 && retI.data.ownSites.nodulo.integrity === 68, 'retaliação: ignorar reduz 12 de integridade e 1 de reputação');
+
+    const forn = mkM5Ready(1300);
+    ev = forn.triggerOccurrence('oc_fornecedor', { now: 1300 });
+    ok(forn.resolveOccurrence(ev.id, 'cobrar', 1300).ok && forn.data.player.money === 1260 && forn.reputation() === 1, 'fornecedor: cobrar rende R$ 20 e +1 rep');
+    ev = forn.triggerOccurrence('oc_fornecedor', { now: 1300 });
+    ok(forn.resolveOccurrence(ev.id, 'aguardar', 1300).ok && forn.flag('m5AguardouLote') === true, 'fornecedor: aguardar marca flag');
+    const fornC = mkM5Ready(1300); fornC.addRep(5);
+    ev = fornC.triggerOccurrence('oc_fornecedor', { now: 1300 });
+    ok(fornC.resolveOccurrence(ev.id, 'cancelar', 1300).ok && fornC.data.player.money === 1210 && fornC.reputation() === 4, 'fornecedor: cancelar custa R$ 30 e −1 rep');
+
+    const iris = mkM5Ready(1300);
+    ev = iris.triggerOccurrence('oc_iris', { now: 1300 });
+    ok(iris.resolveOccurrence(ev.id, 'alinhar', 1300).ok && iris.reputation() === 1 && iris.flag('m5IrisAlinhada') === true, 'Íris: alinhar dá +1 rep e flag');
+    ev = iris.triggerOccurrence('oc_iris', { now: 1300 });
+    ok(iris.resolveOccurrence(ev.id, 'negociar', 1300).ok && iris.data.player.money === 1270 && iris.reputation() === 2, 'Íris: negociar rende R$ 30 e +1 rep');
+    const irisC = mkM5Ready(1300); irisC.addRep(5);
+    ev = irisC.triggerOccurrence('oc_iris', { now: 1300 });
+    ok(irisC.resolveOccurrence(ev.id, 'cortar', 1300).ok && irisC.reputation() === 4 && irisC.flag('m5IrisCortada') === true, 'Íris: cortar reduz 1 de reputação e marca flag');
+
+    const nara = mkM5Ready(1300);
+    ev = nara.triggerOccurrence('oc_nara', { now: 1300 });
+    ok(nara.resolveOccurrence(ev.id, 'falar', 1300).ok && nara.reputation() === 2 && nara.data.heat === 2, 'Nara: entrevista dá +2 rep e +2 calor');
+    ev = nara.triggerOccurrence('oc_nara', { now: 1300 });
+    ok(nara.resolveOccurrence(ev.id, 'recusar', 1300).ok && nara.flag('m5RecusouNara') === true, 'Nara: recusar marca flag');
+    ev = nara.triggerOccurrence('oc_nara', { now: 1300 });
+    ok(nara.resolveOccurrence(ev.id, 'vazar', 1300).ok && nara.reputation() === 3 && nara.data.heat === 6 && nara.flag('m5NaraVazou') === true, 'Nara: vazar dá +1 rep, +4 calor e flag');
+
+    const dsp = mkM5Ready(1300);
+    ev = dsp.triggerOccurrence('oc_disputa', { now: 1300 });
+    ok(dsp.resolveOccurrence(ev.id, 'responder', 1300).ok && dsp.reputation() === 2 && dsp.flag('m5DisputeResolved') === true && dsp.data.m5.disputedResolved === 1, 'disputa: responder dá +2 rep, marca flag e contador');
+    ev = dsp.triggerOccurrence('oc_disputa', { now: 1300 });
+    ok(dsp.resolveOccurrence(ev.id, 'mediacao', 1300).ok && dsp.data.player.money === 1225 && dsp.reputation() === 3, 'disputa: mediação custa R$ 15 e dá +1 rep');
+    const dspI = mkM5Ready(1300); dspI.addRep(5);
+    dspI.data.ownSites.loja.integrity = 96; dspI.data.ownSites.nodulo.integrity = 96;
+    ev = dspI.triggerOccurrence('oc_disputa', { now: 1300 });
+    ok(dspI.resolveOccurrence(ev.id, 'ignorar', 1300).ok && dspI.reputation() === 3 && dspI.data.ownSites.loja.integrity === 92 && dspI.data.ownSites.nodulo.integrity === 92, 'disputa: ignorar reduz 2 rep e 4 de integridade nos sites');
+
+    const en = mkM5Ready(1300);
+    ev = en.triggerOccurrence('oc_energia', { now: 1300 });
+    ok(en.resolveOccurrence(ev.id, 'gerador', 1300).ok && en.data.player.money === 1220 && en.reputation() === 1, 'energia: gerador custa R$ 20 e dá +1 rep');
+    ev = en.triggerOccurrence('oc_energia', { now: 1300 });
+    ok(en.resolveOccurrence(ev.id, 'esperar', 1300).ok && en.data.ownSites.loja.integrity === 95, 'energia: esperar reduz 5 de integridade');
+    ev = en.triggerOccurrence('oc_energia', { now: 1300 });
+    ok(en.resolveOccurrence(ev.id, 0, 1300).ok && en.data.player.money === 1200 && en.reputation() === 2, 'resposta por índice numérico escolhe a primeira opção');
+
+    const expF = mkM5Ready(1300);
+    const of = expF.triggerOccurrence('oc_fiscal', { now: 1300 });
+    ok(of.expiresAt === 1345, 'ocorrência fiscal expira em 45 min');
+    const rF = expF.processTime(1345);
+    ok(rF.occurrencesExpired.length === 1 && rF.occurrencesExpired[0].id === of.id && expF.data.fedRisk === 4 && expF.data.m5.occurrencesResolved === 0, 'expirar fiscal aplica +4 de risco federal sem contar como resolvida');
+    ok(expF.data.m5.occurrences.history[0].expired === true, 'histórico marca ocorrência expirada');
+    const expD = mkM5Ready(1300); expD.addRep(5);
+    expD.data.ownSites.loja.integrity = 100; expD.data.ownSites.nodulo.integrity = 100;
+    const od = expD.triggerOccurrence('oc_disputa', { now: 1300 });
+    ok(od.expiresAt === 1340, 'disputa recorrente expira em 40 min');
+    const rD = expD.processTime(1340);
+    ok(rD.occurrencesExpired.length === 1 && expD.reputation() === 4 && Math.abs(expD.data.ownSites.loja.integrity - 97.6) < 1e-9 && Math.abs(expD.data.ownSites.nodulo.integrity - 97.6) < 1e-9, 'expirar disputa: −1 rep e −4 de integridade (com cura de 1,6 em 40 min)');
+    ok(rD.passiveIncome === 22 && expD.data.player.money === 1262, 'renda passiva de loja + Nó 04 em 40 min é 13 + 9 = R$ 22');
+    const auto = mkM5Ready(1290);
+    auto.data.m5.nextOccurrenceAt = 1320;
+    const rAuto = withRandom(0, () => auto.processTime(1320));
+    ok(rAuto.occurrencesSpawned.length === 1 && rAuto.occurrencesSpawned[0].id === 'oc_1' && rAuto.occurrencesSpawned[0].defId === 'oc_blitz', 'tempo gera ocorrência automática no horário previsto');
+    ok(rAuto.occurrencesSpawned[0].spawnedAt === 1320 && rAuto.occurrencesSpawned[0].expiresAt === 1355 && auto.data.m5.nextOccurrenceAt === 1365, 'ocorrência automática expira em +35 e próxima é agendada');
+    ok(rAuto.passiveIncome === 10 && auto.data.player.money === 1250, 'renda passiva da loja em 30 min é R$ 10');
+    const rExp2 = auto.processTime(1355);
+    ok(rExp2.occurrencesExpired.length === 1 && auto.data.heat === 4, 'blitz automática expirada aplica calor +4');
+  } catch (e) { ok(false, 'M5 ocorrências: ' + errMsg(e)); }
+
+  section('M5 — Correios interativos: conferência, embalagem, despacho e rastreio');
+  try {
+    const s = mkM5Seller(1400);
+    const l = mkM5Listing(s, 'Lote M5', 55, 2);
+    ok(l.photo.quality === 68 && l.listing.price === 55 && l.order.unitPrice === 56 && l.order.total === 112 && l.order.expiresAt === 1470, 'anúncio M5 gera pedido de 2 pacotes por R$ 112 com prazo de 70 min');
+    ok(l.order.id === 'so_1' && l.order.buyer === m3.BUYER_NAMES[1], 'primeiro pedido é so_1 e usa o comprador fictício da vez');
+    ok(s.checkCorreiosOrder('so_999').reason === 'pedido não existe', 'conferir pedido inexistente é recusado');
+    ok(s.setCorreiosPackaging('caixa').reason === 'confira um pedido primeiro', 'escolher embalagem antes de conferir é recusado');
+    const chk = s.checkCorreiosOrder('so_1', 1400);
+    ok(chk.ok && chk.rows.length === 3, 'conferência devolve 3 linhas de checagem');
+    ok(chk.rows[0].ok && chk.rows[0].label === '2 pacote(s) · em estoque: 12', 'linha de pacotes mostra estoque real');
+    ok(chk.rows[1].ok && chk.rows[1].label === 'Luvas em uso no manuseio', 'linha de luvas confirma proteção');
+    ok(chk.rows[2].ok && chk.rows[2].label === 'Dentro do prazo · 70 min restantes', 'linha de prazo mostra minutos restantes');
+    ok(s.data.correios.draft && s.data.correios.draft.checked === true && s.data.correios.draft.packagingId === 'caixa' && s.data.correios.draft.packed === false, 'rascunho inicia conferido com caixa padrão e ainda não embalado');
+    ok(s.confirmCorreiosShipment({ orderId: 'so_1', now: 1400 }).reason === 'prepare e embale o pedido antes de despachar', 'não despacha sem preparar e embalar');
+    ok(s.setCorreiosPackaging('invalida').reason === 'embalagem inválida', 'embalagem desconhecida é recusada');
+    const env = s.setCorreiosPackaging('envelope');
+    ok(env.ok && env.fee === 0 && env.protection === 35 && env.packaging.name === 'Envelope discreto', 'envelope discreto: taxa 0 e proteção 35');
+    const ref = s.setCorreiosPackaging('reforcada');
+    ok(ref.ok && ref.fee === 14 && ref.protection === 95 && ref.packaging.name === 'Caixa reforçada', 'caixa reforçada: taxa 14 e proteção 95');
+    const pk = s.packCorreiosOrder('so_1', { packagingId: 'reforcada', now: 1400 });
+    ok(pk.ok && pk.gloves === true && pk.bareHands === false && pk.draft.packed === true && pk.packaging.id === 'reforcada', 'embalar com luvas marca rascunho como pronto');
+    const cf = s.confirmCorreiosShipment({ orderId: 'so_1', now: 1400, camerasOn: false });
+    ok(cf.ok && cf.baseFee === 16 && cf.packagingFee === 14 && cf.fee === 30 && cf.payout === 82 && cf.risk === 0 && cf.safe === true && cf.heat === 0 && cf.fed === 0, 'despacho reforçado sem câmeras: taxa 30, líquido 82, risco 0 e seguro');
+    ok(s.data.player.money === 1322 && s.data.stock.pacotes === 10 && s.data.correios.draft === null && s.data.correios.seq === 1, 'despacho debita pacotes, credita líquido e limpa rascunho');
+    const sh = s.data.correios.shipments[0];
+    ok(sh.id === 'cr_1' && sh.orderId === 'so_1' && sh.status === 'preparado' && sh.stage === 'preparado', 'envio cr_1 nasce como preparado');
+    ok(sh.packaging === 'reforcada' && sh.packagingName === 'Caixa reforçada' && sh.protection === 95 && sh.fee === 30 && sh.payout === 82 && sh.risk === 0 && sh.safe === true && sh.usedGloves === true, 'envio guarda embalagem, taxas, líquido, risco e luvas');
+    ok(sh.nextStageAt === 1405 && sh.incident === null && sh.history.length === 1 && sh.history[0].text === 'Pedido embalado (Caixa reforçada)', 'envio preparado agenda triagem em +5 min e registra histórico');
+    ok(l.order.status === 'shipped' && l.order.payout === 82 && l.order.shippedAt === 1400, 'pedido vira shipped com líquido e horário');
+    ok(s.flag('shippedOnce') && s.flag('correiosInteractiveDone') && s.flag('m5Dispatched'), 'despacho marca flags de venda e de M5');
+    const hv = s.data.shipping.history[0];
+    ok(hv && hv.packaging === 'reforcada' && hv.fee === 30 && hv.payout === 82 && hv.risk === 0 && hv.safe === true && hv.atMin === 1400, 'histórico legado de envios recebe embalagem, taxas e risco');
+    ok(s.data.store.sales === 1 && s.data.store.revenue === 82 && l.listing.sales === 1 && s.data.transactions[0].label === 'Correios · Lote M5' && s.data.transactions[0].amount === 82, 'venda e transação do despacho são registradas');
+    ok(s.checkCorreiosOrder('so_1').reason === 'pedido já encerrado', 'pedido despachado não pode ser conferido de novo');
+    ok(s.confirmCorreiosShipment({ orderId: 'so_1', now: 1400 }).reason === 'prepare e embale o pedido antes de despachar', 'despacho repetido sem rascunho é recusado');
+
+    const t1 = withRandom(0.99999, () => s.processTime(1405));
+    ok(t1.correiosUpdates.length === 1 && t1.correiosUpdates[0].stage === 'triagem' && sh.status === 'triagem' && sh.nextStageAt === 1420, 'em +5 min o envio vai para triagem e agenda +15 min');
+    ok(sh.history.length === 2 && sh.history[1].stage === 'triagem', 'histórico do envio registra triagem');
+    const t2 = withRandom(0.99999, () => s.processTime(1420));
+    ok(t2.correiosUpdates.length === 1 && t2.correiosUpdates[0].stage === 'em rota' && sh.status === 'em rota' && sh.nextStageAt === 1445, 'em +15 min o envio sai em rota e agenda +25 min');
+    const t3 = withRandom(0.99999, () => s.processTime(1445));
+    ok(t3.correiosUpdates.length === 1 && t3.correiosUpdates[0].type === 'delivered' && sh.status === 'entregue' && sh.deliveredAt === 1445 && s.reputation() === 1, 'em +25 min o envio é entregue e rende +1 de reputação');
+    const t4 = withRandom(0.99999, () => s.processTime(1470));
+    ok(t4.correiosUpdates.length === 0 && s.reputation() === 1 && sh.status === 'entregue', 'envio entregue não gera mais atualizações nem reputação');
+
+    const e3 = mkM5Seller(1400);
+    const l3 = mkM5Listing(e3, 'Lote Triplo', 30, 3);
+    ok(l3.order.unitPrice === 31 && l3.order.total === 93, 'anúncio de 3 pacotes: unitário 31 e total 93');
+    ok(e3.checkCorreiosOrder('so_1', 1400).ok, 'pedido de 3 pacotes passa na conferência com 12 em estoque');
+    ok(e3.setCorreiosPackaging('envelope').reason === 'Envelope discreto aceita até 2 pacote(s)', 'envelope recusa pedido de 3 pacotes na escolha');
+    ok(e3.packCorreiosOrder('so_1', { packagingId: 'envelope', now: 1400 }).reason === 'Envelope discreto aceita até 2 pacote(s)', 'envelope recusa pedido de 3 pacotes ao embalar');
+    e3.data.stock.pacotes = 1;
+    const chk3 = e3.checkCorreiosOrder('so_1', 1400);
+    ok(!chk3.ok && chk3.reason === 'pacotes insuficientes (precisa de 3)' && chk3.rows[0].ok === false, 'conferência acusa pacotes insuficientes com linha vermelha');
+    e3.data.stock.pacotes = 12;
+
+    const bare = mkM5Seller(1400);
+    bare.data.gear.gloves = false;
+    const lb = mkM5Listing(bare, 'Sem Luvas', 40, 1);
+    ok(lb.photo.quality === 58 && bare.data.fedRisk === 1 && lb.order.unitPrice === 40 && lb.order.total === 40, 'foto sem luvas: qualidade 58, risco federal +1 e pedido de R$ 40');
+    const chkB = bare.checkCorreiosOrder('so_1', 1400);
+    ok(chkB.ok && chkB.rows[1].ok === false && chkB.rows[1].label === 'Sem luvas: risco extra na triagem', 'conferência alerta manuseio sem luvas');
+    const pkB = bare.packCorreiosOrder('so_1', { packagingId: 'envelope', now: 1400 });
+    ok(pkB.ok && pkB.gloves === false && pkB.bareHands === true && pkB.draft.usedGloves === false, 'embalar sem luvas marca bareHands');
+    const optsB = { now: 1400, camerasOn: true, wanted: 1, coldExit: false };
+    const pvB = bare.previewShipping('so_1', optsB);
+    ok(pvB.ok && pvB.risk === 33 && pvB.riskHeat === 17 && pvB.riskFed === 13 && pvB.fee === 12 && pvB.payout === 28 && pvB.safe === false, 'prévia arriscada: risco 33, calor 17, federal 13, taxa 12, líquido 28');
+    ok(pvB.rows.length === 4, 'prévia arriscada lista 4 fatores de risco');
+    const cfB = bare.confirmCorreiosShipment(Object.assign({ orderId: 'so_1' }, optsB));
+    ok(cfB.ok && cfB.fee === 12 && cfB.baseFee === 12 && cfB.packagingFee === 0 && cfB.payout === 28 && cfB.safe === false && cfB.risk === 33, 'despacho arriscado com envelope: taxa 12, líquido 28 e inseguro');
+    ok(bare.data.player.money === 1268 && bare.data.heat === 17 && bare.data.fedRisk === 14 && bare.data.stock.pacotes === 11, 'despacho soma calor 17, federal 14 (com foto) e debita 1 pacote');
+    const shB = bare.data.correios.shipments[0];
+    ok(shB.packaging === 'envelope' && shB.protection === 35 && shB.usedGloves === false && shB.safe === false && shB.risk === 33, 'envio sem luvas guarda risco alto e envelope de baixa proteção');
+  } catch (e) { ok(false, 'M5 correios base: ' + errMsg(e)); }
+
+  section('M5 — Correios: incidentes, resoluções e chance de acaso');
+  try {
+    const inc = mkM5IncidentState('extravio');
+    const sh = inc.data.correios.shipments[0];
+    ok(inc.data.player.money === 1274 && inc.reputation() === 0, 'estado de incidente: líquido 33 + renda 1 da loja');
+    ok(sh.status === 'incidente' && sh.stage === 'incidente' && sh.incident && sh.incident.defId === 'extravio' && sh.incident.title === 'Extravio na triagem' && sh.incident.openedAt === 1405 && sh.forcedIncident === null && sh.history.length === 2, 'extravio forçado abre incidente na triagem');
+    ok(inc.pendingCorreiosIncidents().length === 1, 'incidente pendente é listado');
+    ok(inc.resolveCorreiosIncident('cr_999', 'reenviar').reason === 'envio não existe', 'resolver envio inexistente é recusado');
+    ok(inc.resolveCorreiosIncident('cr_1', 'voar').reason === 'escolha inválida', 'escolha inválida de incidente é recusada');
+    inc.data.player.money = 5;
+    ok(inc.resolveCorreiosIncident('cr_1', 'reenviar', 1405).reason === 'saldo insuficiente' && inc.pendingCorreiosIncidents().length === 1 && inc.data.player.money === 5, 'reenviar sem saldo é recusado e mantém incidente pendente');
+    inc.data.player.money = 100;
+    const ri = inc.resolveCorreiosIncident('cr_1', 'reenviar', 1405);
+    ok(ri.ok && ri.outcome === 'resolvido' && ri.result === 'Novo envio preparado e cliente atendido.' && inc.data.player.money === 82 && inc.reputation() === 1, 'reenviar custa R$ 18, rende +1 rep e resolve');
+    ok(sh.incident.resolved === true && sh.incident.choiceId === 'reenviar' && sh.incident.resolvedAt === 1405 && sh.status === 'em rota' && sh.stage === 'em rota' && sh.nextStageAt === 1415, 'reenvio devolve envio para em rota em +10 min');
+    ok(sh.history.length === 3 && sh.history[2].text === 'Incidente resolvido: Extravio na triagem', 'histórico registra resolução do incidente');
+    ok(inc.data.m5.incidents[0] && inc.data.m5.incidents[0].id === 'inc_1' && inc.data.m5.incidents[0].outcome === 'resolvido' && inc.pendingCorreiosIncidents().length === 0, 'incidente fica registrado no histórico M5 e sai da fila');
+    ok(inc.resolveCorreiosIncident('cr_1', 'reenviar', 1405).reason === 'sem incidente pendente', 'resolver de novo informa que não há incidente pendente');
+    const ri2 = withRandom(0.99999, () => inc.processTime(1415));
+    ok(ri2.correiosUpdates.some(u => u.type === 'delivered') && sh.status === 'entregue' && sh.deliveredAt === 1415 && inc.reputation() === 2, 'envio reenviado é entregue em +10 min e rende +1 rep');
+
+    const av = mkM5State(1400);
+    av.enableM5();
+    av.data.m5.nextDefenseAt = 99999; av.data.m5.nextOccurrenceAt = 99999;
+    av.addRep(5);
+    const la = mkM5Listing(av, 'Lote Avaria', 45, 1);
+    av.checkCorreiosOrder(la.order.id);
+    av.packCorreiosOrder(la.order.id, { packagingId: 'caixa' });
+    const cfa = av.confirmCorreiosShipment({ orderId: 'so_1', now: 1400, camerasOn: false, forceIncident: 'avaria' });
+    ok(cfa.ok && cfa.baseFee === 12 && cfa.packagingFee === 6 && cfa.fee === 18 && cfa.payout === 28 && av.data.player.money === 1268, 'pedido de R$ 46 com caixa: taxa 18, líquido 28');
+    withRandom(0.99999, () => av.processTime(1405));
+    const shA = av.data.correios.shipments[0];
+    ok(shA.incident && shA.incident.defId === 'avaria' && shA.status === 'incidente', 'avaria forçada abre incidente');
+    const ra = av.resolveCorreiosIncident('cr_1', 'perder', 1405);
+    ok(ra.ok && ra.outcome === 'perdido' && av.reputation() === 3 && av.data.ownSites.loja.integrity === 96 && av.data.ownSites.nodulo.integrity === 96, 'perder avaria: −2 rep e −4 de integridade nos sites');
+    ok(shA.status === 'perdido' && shA.stage === 'perdido' && shA.resolvedAt === 1405 && av.data.m5.incidents[0].outcome === 'perdido' && av.pendingCorreiosIncidents().length === 0, 'envio perdido encerra rastreio e registra histórico');
+    const ra2 = withRandom(0.99999, () => av.processTime(1420));
+    ok(ra2.correiosUpdates.length === 0 && shA.history.length === 3 && av.reputation() === 3, 'envio perdido não avança mais no rastreio');
+
+    const ch = mkM5Seller(1400);
+    const lc = mkM5Listing(ch, 'Lote Sorte', 39, 1);
+    ch.checkCorreiosOrder(lc.order.id);
+    ch.packCorreiosOrder(lc.order.id, { packagingId: 'caixa' });
+    const cfc = ch.confirmCorreiosShipment({ orderId: 'so_1', now: 1400, camerasOn: false });
+    ok(cfc.ok && cfc.risk === 0 && cfc.payout === 22 && cfc.fee === 18 && lc.order.total === 40, 'caixa padrão: pedido 40, taxa 18, líquido 22 e risco 0');
+    ch.toggleListing(lc.listing.id, false);
+    const rChance = withRandom(0, () => ch.processTime(1405));
+    const shC = ch.data.correios.shipments[0];
+    ok(rChance.correiosUpdates.some(u => u.type === 'incident') && shC.incident && shC.incident.defId === 'extravio' && shC.status === 'incidente', 'rolagem de acaso com Math.random 0 dispara incidente de extravio');
+
+    const lg = mkM5Seller(1400);
+    const ll = mkM5Listing(lg, 'Lote Legado', 55, 2);
+    const leg = lg.shipOrder('so_1', { now: 1400, camerasOn: false });
+    ok(leg.ok && leg.payout === 96 && leg.fee === 16 && leg.risk === 0 && lg.data.player.money === 1336 && lg.data.stock.pacotes === 10, 'shipOrder legado continua funcionando com M5 ativo');
+    ok(lg.data.shipping.history.length === 1 && ll.order.status === 'shipped' && lg.data.correios.shipments.length === 0, 'shipOrder legado não cria envio rastreado no M5');
+  } catch (e) { ok(false, 'M5 correios incidentes: ' + errMsg(e)); }
+
+  section('M5 — campanha de missões: capítulos, recompensas e encadeamento');
+  try {
+    const s = mkM5State(1300);
+    s.enableM5();
+    const m1 = s.activeMission();
+    ok(m1 && m1.id === 'm1_giro' && m1.steps.length === 2, 'capítulo 1 ativo com 2 passos');
+    let prog = s.missionProgress();
+    ok(prog && !prog.done && prog.steps.every(st => st.done === false), 'nenhum passo concluído no início');
+    s.setFlag('packedOnce', true); s.setFlag('deliveredOnce', true);
+    let done = s.checkMissions();
+    ok(done.length === 1 && done[0].id === 'm1_giro' && s.data.player.money === 1400 && s.reputation() === 3, 'capítulo 1 conclui: +R$ 160 e +3 rep');
+    ok(s.activeMission() && s.activeMission().id === 'm2_balcao', 'capítulo 2 fica ativo após o 1');
+    s.setFlag('listingCreated', true); s.setFlag('m5Dispatched', true);
+    done = s.checkMissions();
+    ok(done.length === 1 && done[0].id === 'm2_balcao' && s.data.player.money === 1600 && s.reputation() === 7, 'capítulo 2 conclui: +R$ 200 e +4 rep');
+    ok(s.data.ownSites.nodulo.unlocked === true && s.data.ownSites.radio.unlocked === false, 'capítulo 2 desbloqueia o Nó 04');
+    ok(s.activeMission().id === 'm3_escudo', 'capítulo 3 fica ativo');
+    s.triggerDefenseAlert({ now: 1300, threatId: 'botnet', siteId: 'loja' });
+    const rd = s.resolveDefenseAlert('al_1', 'mitigar', 1300);
+    ok(rd.ok && s.data.m5.defenseResolved === 1 && s.reputation() === 9 && s.data.ownSites.loja.integrity === 93, 'capítulo 3: resolver defesa dá +2 rep');
+    const bu = s.buySiteUpgrade('loja', 'escudo');
+    ok(bu.ok && s.data.player.money === 1640 && s.reputation() === 14 && s.data.ownSites.radio.unlocked === true, 'capítulo 3 conclui ao instalar melhoria: +R$ 220, +5 rep e Rádio desbloqueada');
+    ok(s.activeMission().id === 'm4_rotina', 'capítulo 4 fica ativo');
+    for (let i = 0; i < 3; i++) {
+      const occ = s.triggerOccurrence('oc_blitz', { now: 1300 });
+      s.resolveOccurrence(occ.id, 'encarar', 1300);
+    }
+    ok(s.data.m5.occurrencesResolved === 3 && s.reputation() === 17, 'três eventos resolvidos dão +3 rep');
+    const bb = s.buySiteUpgrade('loja', 'backup');
+    ok(bb.ok && s.data.player.money === 1840 && s.reputation() === 23 && s.data.ownSites.loja.integrity === 100, 'capítulo 4 conclui com Backup: +R$ 350 e +6 rep');
+    ok(s.activeMission().id === 'm5_radio', 'capítulo 5 fica ativo');
+    const occD = s.triggerOccurrence('oc_disputa', { now: 1300 });
+    s.resolveOccurrence(occD.id, 'responder', 1300);
+    ok(s.reputation() === 33 && s.data.player.money === 2340 && s.activeMission().id === 'm6_estavel', 'capítulo 5 conclui com disputa resolvida: +R$ 500 e +8 rep');
+    const occB = s.triggerOccurrence('oc_blitz', { now: 1300 });
+    s.resolveOccurrence(occB.id, 'encarar', 1300);
+    ok(s.data.m5.occurrencesResolved === 5 && s.reputation() === 34 && s.activeMission().id === 'm6_estavel', 'capítulo 6 aguarda caixa mínimo');
+    s.data.player.money = 2600;
+    done = s.checkMissions();
+    ok(done.length === 1 && done[0].id === 'm6_estavel' && s.data.player.money === 3400 && s.reputation() === 44, 'capítulo 6 conclui: +R$ 800 e +10 rep');
+    ok(s.progressionLevel().label === 'LENDA DA RUA 9' && s.progressionLevel().level === 5, 'campanha concluída leva ao nível LENDA DA RUA 9');
+    ok(s.activeMission() === null && s.missionProgress() === null, 'sem missão ativa depois de fechar a campanha');
+    ok(s.data.m5.missions.completed.length === 6 && s.data.m5.missions.history[0].id === 'm6_estavel', 'histórico guarda os 6 capítulos com o último no topo');
+    ok(s.checkMissions().length === 0, 'verificar missões de novo não dá recompensa duplicada');
+    const off = mkM5State(1300);
+    off.setFlag('packedOnce', true); off.setFlag('deliveredOnce', true);
+    ok(off.checkMissions().length === 0 && off.data.m5.missions.completed.length === 0, 'campanha desligada não conclui missões');
+  } catch (e) { ok(false, 'M5 missões: ' + errMsg(e)); }
+
+  section('M5 — comandos e aliases do terminal');
+  try {
+    const mkTerm = (state) => {
+      const opened = [], toasts = [], lines = [];
+      const term = new Terminal({ state, actions: { open: (id, opts) => opened.push({ id, opts }), toast: (text, opts) => toasts.push({ text, opts }) } });
+      term._line = (html, cls) => lines.push({ html: String(html), cls });
+      const lastText = () => lines.length ? lines[lines.length - 1].html.replace(/<[^>]+>/g, '') : '';
+      const allText = () => lines.map(l => l.html.replace(/<[^>]+>/g, '')).join('\n');
+      return { term, opened, toasts, lines, lastText, allText };
+    };
+    const ready = mkM5Ready(1300);
+    const T = mkTerm(ready);
+    ok(T.term.exec('help').ok && ['missoes', 'defesa', 'eventos', 'correios', 'sitios'].every(c => T.allText().includes(c)), 'help lista os comandos M5');
+    T.term.exec('open seguranca');
+    T.term.exec('open segurança');
+    T.term.exec('open defesa');
+    T.term.exec('open sites');
+    T.term.exec('open diario');
+    ok(T.opened.length === 5 && T.opened.slice(0, 4).every(o => o.id === 'monitor') && T.opened[4].id === 'journal', 'aliases abrem Segurança (monitor) e Diário (journal)');
+    T.term.exec('missoes');
+    ok(/CAPÍTULO 1 · Primeiro giro/.test(T.allText()) && /contexto:/.test(T.allText()) && /motivo:/.test(T.allText()) && /objetivo:/.test(T.allText()) && /R\$ 160 e \+3 de reputação/.test(T.allText()) && /consequência:/.test(T.allText()), 'missoes mostra capítulo, contexto, motivo, objetivo, recompensa e consequência');
+    T.term.exec('sitios');
+    const sit = T.allText();
+    ok(/SITES PRÓPRIOS/.test(sit) && /reputação 0 \(INICIANTE\)/.test(sit) && /Lok3s Supply \[loja\] · ONLINE/.test(sit) && /integridade 100%/.test(sit) && /\+R\$ 20\/h/.test(sit) && /Nó 04 · bloqueado \(reputação 4\)/.test(sit), 'sitios lista site online, renda e bloqueio por reputação');
+    ready.triggerDefenseAlert({ now: 1300, threatId: 'botnet', siteId: 'loja' });
+    T.term.exec('defesa');
+    const dt = T.allText();
+    ok(/Ataque de botnet fictícia/.test(dt) && /\[al_1\]/.test(dt) && /site loja/.test(dt) && /responder: defesa resolver al_1 &lt;opcao&gt;/.test(dt) && /mitigar/.test(dt) && /modo_leve/.test(dt), 'defesa lista alerta, site, opções e sintaxe de resposta');
+    ok(T.term.exec('defesa resolver al_1 mitigar').ok && /dano 7%, queda 6 min/.test(T.lastText()) && T.toasts.some(t => t.opts && t.opts.title === 'DEFESA'), 'defesa resolver executa mitigar com dano e queda');
+    ok(ready.data.ownSites.loja.integrity === 93 && ready.reputation() === 2, 'defesa resolver atualiza integridade e reputação');
+    ok(T.term.exec('defesa comprar loja escudo').ok && T.lastText() === 'Melhoria instalada: Escudo de tráfego.' && ready.data.player.money === 1060, 'defesa comprar instala melhoria e cobra o preço');
+    ready._damageOwnSite('loja', 100);
+    ok(T.term.exec('defesa recuperar loja').ok && T.lastText() === 'Site recuperado: integridade 75% (R$ 40).' && ready.data.player.money === 1020, 'defesa recuperar restaura o site por R$ 40');
+    const fresh = mkM5State(1300);
+    const T2 = mkTerm(fresh);
+    ok(T2.term.exec('defesa ativar').ok && T2.lastText() === 'Central de Segurança ativada.' && fresh.data.m5.enabled === true && fresh.data.ownSites.loja.unlocked, 'defesa ativar liga a Central de Segurança');
+    fresh.addHeat(10);
+    fresh.triggerOccurrence('oc_blitz', { now: 1300 });
+    T2.term.exec('eventos');
+    const et = T2.allText();
+    ok(/Blitz na Rua 9 \[oc_1\]/.test(et) && /responder: evento oc_1 &lt;escolha&gt;/.test(et) && /desviar/.test(et) && /encarar/.test(et) && /acelerar/.test(et), 'eventos lista ocorrência ativa, opções e sintaxe');
+    ok(T2.term.exec('evento oc_1 encarar').ok && fresh.reputation() === 1, 'evento responde pelo id e escolha');
+    fresh.triggerOccurrence('oc_blitz', { now: 1300 });
+    ok(T2.term.exec('eventos responder oc_2 desviar').ok && fresh.data.heat === 6 && fresh.flag('m5DesviouBlitz') === true, 'eventos responder funciona como alias de evento');
+    const inc = mkM5IncidentState('extravio');
+    const T3 = mkTerm(inc);
+    T3.term.exec('correios');
+    const ct = T3.allText();
+    ok(/CORREIOS · rastreio fictício/.test(ct) && /Lote Terminal \[cr_1\]/.test(ct) && /INCIDENTE/.test(ct) && /Caixa padrão/.test(ct), 'correios lista envio e embalagem');
+    ok(/incidente: Extravio na triagem/.test(ct) && /resolver: correios resolver cr_1 &lt;escolha&gt;/.test(ct) && /reenviar/.test(ct) && /investigar/.test(ct) && /perder/.test(ct), 'correios mostra incidente, opções e sintaxe');
+    ok(T3.term.exec('correios resolver cr_1 reenviar').ok && T3.lastText() === 'Novo envio preparado e cliente atendido.' && T3.toasts.some(t => t.opts && t.opts.title === 'CORREIOS'), 'correios resolver executa a escolha e avisa');
+    const incS = inc.data.correios.shipments[0];
+    ok(inc.data.player.money === 1256 && inc.reputation() === 1 && incS.status === 'em rota' && incS.nextStageAt === 1415, 'correios resolver atualiza saldo, reputação e rastreio');
+    T3.lines.length = 0;
+    T3.term.exec('correios');
+    ok(!/incidente: Extravio/.test(T3.allText()) && /EM ROTA/.test(T3.allText()), 'correios não mostra mais incidente resolvido e exibe status em rota');
+  } catch (e) { ok(false, 'M5 terminal: ' + errMsg(e)); }
+
+  section('M5 — app Segurança: sites, melhorias, alertas e recuperação');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    const s = mkM5State(1300);
+    const { ctx, spy, toasts } = mkUiCtx(s);
+    const host = document.createElement('div');
+    const app = APPS.monitor.create(host, ctx);
+    ok(host.querySelector('.app-title').textContent === 'SEGURANÇA' && !!host.querySelector('.app-banner') && host.textContent.includes('Central de Segurança ainda não foi ativada'), 'Segurança desligada mostra aviso de ativação');
+    const act = findBtn(host, 'ATIVAR CENTRAL DE SEGURANÇA');
+    ok(!!act && !act.disabled, 'botão ATIVAR CENTRAL DE SEGURANÇA disponível');
+    act.click();
+    ok(s.data.m5.enabled === true && s.data.ownSites.loja.unlocked && toasts.some(t => t.text === 'Central de Segurança ativada. Seu primeiro site entrou no ar.' && t.opts && t.opts.title === 'SEGURANÇA') && spy.count('confirm') === 1, 'ativação pelo app liga M5, desbloqueia loja e avisa');
+    ok(host.querySelector('.app-title').textContent === 'SEGURANÇA', 'app redesenha como Segurança após ativar');
+    const head = host.querySelector('.sec-head').textContent;
+    ok(head.includes('0 / 100') && head.includes('INICIANTE') && head.includes('AUTÔNOMO (6)'), 'cabeçalho mostra reputação, nível e próximo');
+    ok(host.querySelectorAll('.sec-site').length === 3, 'lista os 3 sites próprios');
+    const lojaCard = host.querySelector('.sec-site[data-site="loja"]');
+    ok(lojaCard && lojaCard.textContent.includes('ONLINE') && lojaCard.textContent.includes('100%') && lojaCard.textContent.includes('+R$ 20/h'), 'Lok3s Supply aparece online com integridade e renda');
+    ok(host.querySelector('.sec-site[data-site="nodulo"]').classList.contains('locked') && host.querySelector('.sec-site[data-site="nodulo"]').textContent.includes('BLOQUEADO · reputação 4'), 'Nó 04 aparece bloqueado por reputação 4');
+    ok(host.querySelector('.sec-site[data-site="radio"]').classList.contains('locked') && host.querySelector('.sec-site[data-site="radio"]').textContent.includes('BLOQUEADO · reputação 10'), 'Rádio aparece bloqueada por reputação 10');
+    const upEsc = host.querySelector('.sec-site[data-site="loja"] .sec-upgrade[data-upgrade="escudo"]');
+    ok(upEsc && upEsc.textContent === 'Escudo de tráfego · R$ 180' && !upEsc.disabled, 'melhoria Escudo de tráfego custa R$ 180');
+    upEsc.click();
+    ok(s.data.player.money === 1060 && toasts.some(t => t.text === 'Escudo de tráfego instalado em Lok3s Supply.' && t.opts && t.opts.title === 'SEGURANÇA') && spy.count('confirm') === 2, 'comprar melhoria pelo app cobra e avisa');
+    const upEsc2 = host.querySelector('.sec-site[data-site="loja"] .sec-upgrade[data-upgrade="escudo"]');
+    ok(upEsc2.textContent === 'Escudo de tráfego ✓' && upEsc2.disabled === true, 'melhoria instalada aparece marcada e desabilitada');
+    s.triggerDefenseAlert({ now: 1300, threatId: 'botnet', siteId: 'loja' });
+    app.update();
+    const alCard = host.querySelector('.sec-alert[data-alert="al_1"]');
+    ok(!!alCard && alCard.classList.contains('sev-2') && alCard.textContent.includes('Ataque de botnet fictícia') && alCard.textContent.includes('expira em 45 min'), 'alerta de defesa aparece no app com severidade e prazo');
+    ok(alCard.querySelectorAll('.sec-opt').length === 3, 'alerta oferece 3 respostas');
+    alCard.querySelector('.sec-opt[data-option="mitigar"]').click();
+    ok(s.data.ownSites.loja.integrity === 98 && s.reputation() === 2 && s.data.m5.defenseResolved === 1 && spy.count('confirm') === 3, 'responder mitigar pelo app aplica dano 2 e +2 rep');
+    ok(toasts.some(t => t.text === 'O escudo absorveu o pico e o site voltou ao normal. (dano 2%, queda 0 min)' && t.opts && t.opts.title === 'DEFESA'), 'toast de defesa mostra resultado, dano e queda');
+    ok(host.querySelector('.sec-hist') && /BEST/.test(host.querySelector('.sec-hist').textContent) && /dano 2%/.test(host.querySelector('.sec-hist').textContent) && host.textContent.includes('resolvidos: 1'), 'histórico de defesa registra grau, dano e total resolvido');
+    s._damageOwnSite('loja', 65, 1300);
+    ok(s.data.ownSites.loja.integrity === 33, 'site danificado fica com integridade 33');
+    app.update();
+    const restore = host.querySelector('.sec-restore[data-restore="loja"]');
+    ok(!!restore && !restore.disabled, 'site com integridade baixa mostra botão RECUPERAR SITE');
+    restore.click();
+    ok(s.data.ownSites.loja.integrity === 75 && s.data.player.money === 1020 && toasts.some(t => t.text === 'Site recuperado: integridade 75% (R$ 40).' && t.opts && t.opts.title === 'SEGURANÇA'), 'recuperar pelo app restaura 75% e cobra R$ 40');
+    s.data.player.money = 0;
+    app.update();
+    const ups = host.querySelectorAll('.sec-upgrade');
+    ok(ups.length >= 2 && ups.every(b => b.disabled), 'sem dinheiro todas as melhorias ficam desabilitadas');
+    app.destroy();
+    app.update();
+    ok(true, 'destroy do app Segurança é seguro');
+  } catch (e) { ok(false, 'M5 UI Segurança: ' + errMsg(e)); }
+
+  section('M5 — app Diário: missão ativa, eventos e defesa');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    const s = mkM5Ready(1300);
+    const { ctx, spy, toasts } = mkUiCtx(s);
+    const host = document.createElement('div');
+    const app = APPS.journal.create(host, ctx);
+    const obj = host.querySelector('.journal-obj');
+    ok(!!obj && obj.textContent.includes('OBJETIVO ATUAL') && obj.textContent.includes(s.currentObjective()), 'Diário mostra o objetivo atual');
+    const card = host.querySelector('.mission-card[data-mission="m1_giro"]');
+    ok(!!card && card.textContent.includes('CAPÍTULO 1') && card.textContent.includes('Primeiro giro'), 'missão ativa aparece no Diário');
+    const ctxt = card.textContent;
+    ok(ctxt.includes('Contexto:') && ctxt.includes('Motivo:') && ctxt.includes('Objetivo:') && ctxt.includes('Recompensa:') && ctxt.includes('Consequência:') && ctxt.includes('R$ 160 e +3 de reputação'), 'card de missão mostra contexto, motivo, objetivo, recompensa e consequência');
+    ok(card.querySelectorAll('.mission-step').length === 2 && card.querySelectorAll('.mission-step.done').length === 0, 'dois passos abertos no capítulo 1');
+    s.setFlag('packedOnce', true);
+    app.update();
+    ok(host.querySelectorAll('.mission-step.done').length === 1, 'passo concluído é marcado no Diário');
+    s.triggerOccurrence('oc_blitz', { now: 1300 });
+    app.update();
+    let evCard = host.querySelector('.event-card[data-occurrence="oc_1"]');
+    ok(!!evCard && evCard.classList.contains('kind-policia') && evCard.textContent.includes('Blitz na Rua 9') && evCard.textContent.includes('expira em 35 min'), 'evento recorrente aparece no Diário com tipo e prazo');
+    ok(evCard.querySelectorAll('.event-choice').length === 3, 'evento oferece 3 escolhas');
+    evCard.querySelector('.event-choice[data-choice="encarar"]').click();
+    ok(s.reputation() === 1 && s.data.m5.occurrencesResolved === 1 && spy.count('confirm') === 1 && toasts.some(t => t.opts && t.opts.title === 'EVENTO'), 'responder evento pelo Diário aplica efeito e avisa');
+    ok(!host.querySelector('.event-card[data-occurrence="oc_1"]') && host.querySelector('.event-history') && host.querySelector('.event-history').textContent.includes('Blitz na Rua 9') && host.textContent.includes('0 aguardando atenção'), 'evento resolvido sai da lista e entra no histórico');
+    s.triggerDefenseAlert({ now: 1300, threatId: 'intrusao', siteId: 'loja' });
+    app.update();
+    const dt = host.textContent;
+    ok(dt.includes('DEFESA DOS SITES') && dt.includes('Tentativa de intrusão simulada') && dt.includes('resolva no app Segurança'), 'Diário resume alerta de defesa e aponta o app Segurança');
+    app.destroy();
+    app.update();
+    ok(true, 'destroy do Diário é seguro');
+  } catch (e) { ok(false, 'M5 UI Diário: ' + errMsg(e)); }
+
+  section('M5 — app Mensagens: thread sintética da Central do Bairro');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    const s = mkM5Ready(1300);
+    const { ctx } = mkUiCtx(s);
+    const beforeThreads = s.data.threads.length;
+    const host = document.createElement('div');
+    const app = APPS.messages.create(host, ctx);
+    ok(host.querySelectorAll('.thread-item').length === beforeThreads + 1, 'Mensagens ganha uma thread extra');
+    const sys = host.querySelector('.thread-item.sys');
+    ok(!!sys && sys.textContent.includes('Central do Bairro') && sys.textContent.includes('sistema · avisos da campanha'), 'thread Central do Bairro é marcada como sistema');
+    ok(s.data.threads.length === beforeThreads && !s.data.threads.some(th => th.id === '__sistema'), 'thread do sistema não é gravada nos contatos');
+    sys.click();
+    let chat = host.querySelector('.chat').textContent;
+    ok(chat.includes('Central do bairro: reputação 0 (INICIANTE)') && chat.includes('MISSÃO CAPÍTULO 1 · Primeiro giro'), 'chat do sistema mostra reputação/nível e missão ativa');
+    s.triggerOccurrence('oc_blitz', { now: 1300 });
+    s.triggerDefenseAlert({ now: 1300, threatId: 'botnet', siteId: 'loja' });
+    app.update();
+    chat = host.querySelector('.chat').textContent;
+    ok(chat.includes('EVENTO · Blitz na Rua 9') && chat.includes('Responda pelo Diário'), 'chat do sistema anuncia evento recorrente');
+    ok(chat.includes('DEFESA · Ataque de botnet fictícia (loja)') && chat.includes('Resolva no app Segurança'), 'chat do sistema anuncia alerta de defesa');
+    ok(s.data.threads.length === beforeThreads, 'atualizar o chat não altera contatos salvos');
+    app.destroy();
+  } catch (e) { ok(false, 'M5 UI Mensagens: ' + errMsg(e)); }
+
+  section('M5 — Carteira e Mensagens: incidentes dos Correios');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    const s = mkM5IncidentState('atraso');
+    const { ctx, spy, toasts } = mkUiCtx(s);
+    const mHost = document.createElement('div');
+    const mApp = APPS.messages.create(mHost, ctx);
+    mHost.querySelector('.thread-item.sys').click();
+    ok(mHost.querySelector('.chat').textContent.includes('CORREIOS · Lote Terminal: Atraso na triagem. Resolva no balcão ou na Carteira.'), 'chat do sistema avisa incidente dos Correios');
+    mApp.destroy();
+    const wHost = document.createElement('div');
+    const wApp = APPS.wallet.create(wHost, ctx);
+    const incCard = wHost.querySelector('.m5-incident[data-shipment="cr_1"]');
+    ok(!!incCard && incCard.textContent.includes('Atraso na triagem') && incCard.textContent.includes('Lote Terminal'), 'Carteira lista incidente pendente do envio');
+    const btns = incCard.querySelectorAll('button');
+    ok(btns.length === 3 && btns[0].textContent === 'Pagar envio prioritário (−R$ 12)' && btns[1].textContent === 'Avisar o cliente do atraso' && btns[2].textContent === 'Ignorar o atraso', 'incidente oferece as 3 escolhas com custo');
+    const track = wHost.querySelector('.proc.track-row');
+    ok(!!track && track.textContent.includes('INCIDENTE') && track.textContent.includes('Caixa padrão') && track.textContent.includes('líquido R$ 33') && track.textContent.includes('luvas'), 'linha de rastreio mostra status, embalagem, líquido e luvas');
+    const subs = wHost.querySelectorAll('.app-sub');
+    ok(subs.some(e => e.textContent === 'RENDA DOS SITES: R$ 1 · reputação: 0 · sites online: 1'), 'resumo de renda dos sites, reputação e sites online');
+    btns[1].click();
+    const sh = s.data.correios.shipments[0];
+    ok(s.data.player.money === 1274 && sh.status === 'em rota' && sh.incident.resolved === true && sh.incident.choiceId === 'avisar' && sh.nextStageAt === 1415 && s.data.m5.incidents[0].outcome === 'resolvido', 'avisar cliente resolve atraso sem custo e devolve envio para em rota');
+    ok(toasts.some(t => t.text === 'O cliente entendeu o atraso.' && t.opts && t.opts.title === 'CORREIOS') && spy.count('confirm') === 1, 'resolver incidente pela Carteira avisa e toca confirmação');
+    ok(!wHost.querySelector('.m5-incident') && wHost.querySelector('.proc.track-row').textContent.includes('EM ROTA'), 'card de incidente some e rastreio passa a EM ROTA');
+    wApp.update();
+    ok(!wHost.querySelector('.m5-incident'), 'atualizar Carteira depois de resolver é seguro');
+  } catch (e) { ok(false, 'M5 UI Carteira/Correios: ' + errMsg(e)); }
+
+  section('M5 — apps Arquivos, Minha Loja e Encomendas');
+  try {
+    const { APPS } = await import('../src/ui/apps.js');
+    ok(fs.listDir('/home/lok3s').includes('seguranca') && fs.listDir('/home/lok3s').includes('correios'), 'pasta pessoal ganha seguranca e correios');
+    ok(fs.readFile('/home/lok3s/seguranca/defesa_dos_sites.txt').includes('DEFESA DOS SITES PRÓPRIOS') && fs.readFile('/home/lok3s/seguranca/campanha_m5.txt').includes('CAMPANHA M5'), 'documentos de segurança e campanha são legíveis');
+    ok(fs.readFile('/home/lok3s/correios/manual_balcao.txt').includes('CORREIOS DO BAIRRO') && fs.fileTree().includes('defesa_dos_sites.txt'), 'manual dos Correios existe e aparece na árvore');
+    {
+      const fState = mkM5Ready(1300);
+      const { ctx, spy } = mkUiCtx(fState);
+      const host = document.createElement('div');
+      const app = APPS.files.create(host, ctx);
+      findBtn(host, 'seguranca/').click();
+      ok(host.querySelector('.app-sub').textContent === 'vanta://~/seguranca', 'Arquivos entra na pasta seguranca');
+      const names = host.querySelectorAll('.app-row').map(r => r.textContent);
+      ok(names.some(n => n.includes('defesa_dos_sites.txt')) && names.some(n => n.includes('campanha_m5.txt')), 'pasta seguranca lista os dois documentos');
+      findBtn(host, 'defesa_dos_sites.txt').click();
+      const fh = host.querySelector('.file-head');
+      ok(!!fh && fh.textContent.includes('← voltar') && fh.textContent.includes('defesa_dos_sites.txt') && fh.textContent.includes('caracteres'), 'visualizador mostra cabeçalho com voltar, nome e tamanho');
+      const fv = host.querySelector('.file-view');
+      ok(!!fv && fv.textContent.includes('DEFESA DOS SITES PRÓPRIOS') && fv.textContent.includes('Escudo de tráfego') && host.querySelectorAll('.app-row').length === 0, 'documento aberto ocupa o visualizador no lugar da lista');
+      findBtn(host, '← voltar').click();
+      ok(spy.count('uiClick') >= 1 && host.querySelectorAll('.app-row').length >= 2, 'voltar retorna à pasta e toca clique');
+      findBtn(host, '↑ subir').click();
+      ok(host.querySelector('.app-sub').textContent === 'vanta://~', 'subir volta para a pasta pessoal');
+      findBtn(host, 'correios/').click();
+      ok(host.querySelector('.app-sub').textContent === 'vanta://~/correios', 'Arquivos entra na pasta correios');
+      findBtn(host, 'manual_balcao.txt').click();
+      ok(host.querySelector('.file-view').textContent.includes('CORREIOS DO BAIRRO'), 'manual do balcão abre no visualizador');
+    }
+    {
+      const seller = mkM5Seller(1400);
+      const l1 = mkM5Listing(seller, 'Lote M5 Loja', 50, 1);
+      ok(l1.order.total === 51, 'Lote M5 Loja gera pedido de R$ 51');
+      seller.checkCorreiosOrder(l1.order.id);
+      seller.packCorreiosOrder(l1.order.id, { packagingId: 'caixa' });
+      const c1 = seller.confirmCorreiosShipment({ orderId: l1.order.id, now: 1400, camerasOn: false, forceIncident: 'extravio' });
+      ok(c1.ok && c1.payout === 33 && c1.fee === 18 && c1.risk === 0 && seller.data.player.money === 1273 && seller.data.correios.shipments.length === 1, 'despacho de teste cria envio único com líquido 33');
+      const l2 = mkM5Listing(seller, 'Segundo giro', 30, 1);
+      ok(l2.order.id === 'so_2' && l2.order.total === 31 && l2.order.buyer === m3.BUYER_NAMES[2], 'segundo pedido so_2 tem total 31 e comprador seguinte');
+      const { ctx, toasts } = mkUiCtx(seller);
+      const host = document.createElement('div');
+      const app = APPS.store.create(host, ctx);
+      const th = host.querySelectorAll('.order-h').find(e => e.textContent.includes('RASTREIO DOS CORREIOS'));
+      ok(!!th && th.textContent.includes('1 em andamento'), 'Minha Loja mostra seção de rastreio dos Correios');
+      const tr = host.querySelector('.proc.track-row');
+      ok(!!tr && tr.textContent.includes('Lote M5 Loja') && tr.textContent.includes('PREPARADO') && tr.textContent.includes('Caixa padrão') && tr.textContent.includes('luvas'), 'rastreio na loja mostra envio preparado, embalagem e luvas');
+      const hint = host.querySelectorAll('.app-sub').find(e => e.textContent === 'Despacho completo com conferência, embalagem, luvas e rastreio: balcão dos Correios (Quadra 2).');
+      ok(!!hint, 'Minha Loja aponta para o balcão interativo dos Correios');
+      const card = host.querySelector('[data-order="so_2"]');
+      ok(!!card && card.textContent.includes('Segundo giro') && card.textContent.includes('R$ 31'), 'pedido aberto so_2 aparece na loja');
+      findBtn(card, 'CONFERIR ENVIO').click();
+      const pv = host.querySelector('.ship-preview');
+      ok(!!pv && pv.textContent.includes('RISCO 9%') && pv.textContent.includes('DESPACHO ARRISCADO'), 'prévia legada mostra risco 9% e despacho arriscado com câmeras ligadas');
+      ok(pv.querySelectorAll('.ship-row').length === 1 && pv.querySelector('.ship-row').textContent.includes('Câmeras de rota ativas') && pv.querySelector('.ship-row').textContent.includes('+9'), 'prévia lista fator de câmeras +9');
+      ok(pv.querySelector('.oc-top .price').textContent === 'R$ 19' && pv.textContent.includes('Calor +5 · risco federal +4 · luvas: em uso · câmeras: ligadas'), 'prévia mostra líquido R$ 19 e efeitos de calor/federal');
+      findBtn(pv, 'CONFIRMAR ENVIO').click();
+      ok(seller.data.player.money === 1292 && seller.data.stock.pacotes === 10, 'confirmar envio legado credita R$ 19 e debita 1 pacote');
+      const toastOk = toasts.some(t => t.text === 'Pedido despachado para ' + m3.BUYER_NAMES[2] + ': +R$ 19 (risco 9%).' && t.opts && t.opts.title === 'CORREIOS');
+      ok(toastOk, 'toast do envio legado traz comprador, líquido e risco');
+      ok(seller.data.shipping.history.length === 2 && seller.data.correios.shipments.length === 1 && !seller.data.correios.shipments.some(sh => sh.id === 'cr_2') && seller.data.correios.draft === null, 'shipOrder legado não cria envio rastreado nem rascunho');
+      app.destroy();
+      const oHost = document.createElement('div');
+      const oApp = APPS.orders.create(oHost, ctx);
+      const ot = oHost.querySelector('.orders-tracking');
+      ok(!!ot && ot.textContent.includes('ENVIOS NOS CORREIOS') && ot.textContent.includes('1 registro(s)'), 'Encomendas mostra bloco de envios dos Correios');
+      ok(oHost.querySelectorAll('.proc.track-row').length === 1 && oHost.querySelector('.proc.track-row').textContent.includes('Lote M5 Loja'), 'Encomendas lista o envio rastreado');
+      if (oApp && oApp.destroy) oApp.destroy();
+    }
+  } catch (e) { ok(false, 'M5 UI Arquivos/Loja/Encomendas: ' + errMsg(e)); }
+
+  section('M5 — fiação do main, HTML, CSS, service worker e versão 0.5.0');
+  try {
+    const fsNode = require('fs');
+    const path = require('path');
+    const ROOT = path.resolve(__dirname, '..');
+    const { APP } = await import('../src/core/config.js');
+    ok(APP.version === '0.5.0' && APP.milestone === 'M5', 'config do jogo em v0.5.0 / M5');
+    const mainSrc = fsNode.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+    const mainKeys = ['enableM5', 'eventAlert', 'eventModal', 'eventOpen', 'syncEventAlert', 'confirmCorreiosShipment', 'checkCorreiosOrder', 'setCorreiosPackaging', 'packCorreiosOrder', 'resolveCorreiosIncident', 'resolveDefenseAlert', 'resolveOccurrence', 'openEventModal', 'closeEventModal', 'ATIVAR CENTRAL DE SEGURANÇA', 'CONFIRMAR DESPACHO', '2 · Escolha a embalagem', '3 · PREPARAR E SELAR', 'window.Blackline'];
+    ok(mainKeys.every(k => mainSrc.includes(k)) && mainSrc.includes('buildGame') && /try \{ state\.enableM5\(\); \}/.test(mainSrc), 'main.js integra alertas, modal de eventos, Correios interativos e ativa M5 no jogo');
+    ok(mainSrc.includes('confirmCorreiosShipment(Object.assign({ orderId: o.id }, serviceShipOpts()))') && /if \(eventOpen\) \{\s*renderEventModal\(\);/.test(mainSrc), 'despacho pelo balcão usa risco real (câmeras/procurado/saída) e modal aberto atualiza a fila');
+    ok(['buildInteriors', 'enterInterior', 'toggleFullscreen', 'RIVAL_DEFS'].every(k => mainSrc.includes(k)), 'main.js preserva a fiação M4');
+    const html = fsNode.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const ids = ['eventAlert', 'eventAlertCount', 'eventModal', 'eventTitle', 'eventClose', 'eventBody', 'btnFullscreen', 'vantaFull', 'vantaHome', 'vhomeGroups', 'fridgeModal', 'handsLayer', 'hungerChip', 'fedChip', 'blockChip', 'minimap', 'minimapLabel', 'minimapEvent', 'serviceModal', 'photoFlash', 'rotate'];
+    const missing = ids.filter(id => !html.includes('id="' + id + '"'));
+    ok(missing.length === 0, 'index.html contém os IDs M5, M4 e M3' + (missing.length ? ' (faltam: ' + missing.join(', ') + ')' : ''));
+    ok(['.sec-site', '.mission-card', '.event-card', '.m5-incident', '.orders-tracking', '.file-view', '#eventAlert', '#eventModal'].every(k => html.includes(k)), 'CSS M5 cobre segurança, diário, incidentes, rastreio, arquivos e alertas');
+    ok(html.includes('OS 1.0.0') && html.includes('v0.5.0') && html.includes('M5 · OPERAÇÃO, DEFESA E CAMPANHA') && html.includes('PROJECT BLACKLINE · M5'), 'rodapé e créditos atualizados para M5 mantendo VANTA OS 1.0.0');
+    const sw = fsNode.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    ok(sw.includes('blackline-m5-v0.5.0') && sw.includes("'src/data/m5.js'") && sw.includes("'src/ui/apps.js'") && sw.includes("'src/core/state.js'"), 'service worker M5 inclui módulo novo no cache');
+    const wf = fsNode.readFileSync(path.join(ROOT, '.github/workflows/android.yml'), 'utf8');
+    ok(wf.includes('Build Android APK (M5)') && wf.includes('tag_name: m5-build-') && wf.includes('project-blackline-m5-debug.apk') && wf.includes('v0.5.0'), 'workflow gera release m5-build-* com APK v0.5.0');
+  } catch (e) { ok(false, 'M5 fiação: ' + errMsg(e)); }
+
+
   section('M4 — fiação do main, HTML e workflow do APK');
   try {
     const fs = require('fs');
@@ -2790,16 +3667,16 @@ function findBtn(root, re) {
     ok(['btnFullscreen', 'vantaFull', 'vantaHome', 'vhomeGroups', 'fridgeModal', 'handsLayer'].every(id => htmlM4.includes('id="' + id + '"')), 'index.html contém os IDs M4 (tela cheia, VANTA, geladeira, mãos)');
     ok(/#handsCraft|hands-craft/.test(htmlM4) && /hc-zone/.test(htmlM4) && /fridgeModal/.test(htmlM4) && /M4/.test(htmlM4), 'CSS/HTML M4 das mãos, geladeira e créditos');
     const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/android.yml'), 'utf8');
-    ok(/applyImmersive/.test(wf) && /sensorLandscape/.test(wf) && /m4-build-/.test(wf) && /project-blackline-m4-debug\.apk/.test(wf), 'workflow M4: modo imersivo, paisagem, release m4-build-* e APK m4');
+    ok(/applyImmersive/.test(wf) && /sensorLandscape/.test(wf) && /m5-build-/.test(wf) && /project-blackline-m5-debug\.apk/.test(wf), 'workflow M5: modo imersivo, paisagem, release m5-build-* e APK m5');
   } catch (e) { ok(false, 'M4 fiação: ' + errMsg(e)); }
 
-  section('M4 — PWA, Capacitor e arquivos da versão 0.4.0');
+  section('M4/M5 — PWA, Capacitor e arquivos da versão 0.5.0');
   try {
     const fs = require('fs');
     const path = require('path');
     const ROOT = path.resolve(__dirname, '..');
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    ok(pkg.version === '0.4.0' && /M4/.test(pkg.description || ''), 'package.json na versão 0.4.0 com descrição M4');
+    ok(pkg.version === '0.5.0' && /M5/.test(pkg.description || ''), 'package.json na versão 0.5.0 com descrição M5');
     ok(!!(pkg.scripts && pkg.scripts.test && pkg.scripts['prepare:www'] && pkg.scripts['prepare:www'].includes('prepare-www.sh')), 'scripts test e prepare:www presentes');
     ok(['@capacitor/core', '@capacitor/cli', '@capacitor/android'].every(k => !!(pkg.devDependencies && pkg.devDependencies[k])), 'devDependencies do Capacitor declaradas');
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'));
@@ -2818,17 +3695,17 @@ function findBtn(root, re) {
     }
     ok((manifest.icons || []).length >= 4 && pngCount >= 3 && iconBad.length === 0, 'todos os ícones do manifest existem e os PNGs têm assinatura válida');
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-    ok(/rel="manifest"/.test(html) && html.includes('OS 1.0.0') && html.includes('v0.4.0'), 'index.html tem manifest, VANTA OS 1.0.0 e rodapé v0.4.0');
+    ok(/rel="manifest"/.test(html) && html.includes('OS 1.0.0') && html.includes('v0.5.0'), 'index.html tem manifest, VANTA OS 1.0.0 e rodapé v0.5.0');
     const htmlIds = ['hungerChip', 'fedChip', 'blockChip', 'minimap', 'minimapLabel', 'minimapEvent', 'serviceModal', 'photoFlash', 'rotate'];
     const missingIds = htmlIds.filter(id => !html.includes('id="' + id + '"'));
     ok(missingIds.length === 0, 'index.html contém os IDs M3 do HUD/minimapa/modais' + (missingIds.length ? ' (faltam: ' + missingIds.join(', ') + ')' : ''));
     const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    ok(sw.includes('blackline-m4-v0.4.1'), 'service worker usa cache blackline-m4-v0.4.1');
+    ok(sw.includes('blackline-m5-v0.5.0'), 'service worker usa cache blackline-m5-v0.5.0');
     const m = sw.match(/const SHELL\s*=\s*\[([\s\S]*?)\];/);
     const shell = m ? Array.from(m[1].matchAll(/'([^']+)'/g)).map(x => x[1]) : [];
     const missingShell = shell.filter(p => p !== './' && !fs.existsSync(path.join(ROOT, p)));
     ok(!!m && shell.length > 20 && missingShell.length === 0, 'todos os arquivos do SHELL do service worker existem' + (missingShell.length ? ' (faltam: ' + missingShell.join(', ') + ')' : ''));
-    ok(['src/data/m3.js', 'src/ui/minimap.js', 'src/world/crowd.js', 'src/world/feds.js', 'src/world/worldmap.js', 'src/core/fullscreen.js', 'src/data/roadnet.js', 'src/ui/hands.js', 'src/world/interiors.js', 'src/world/rivals.js'].every(p => shell.includes(p)), 'SHELL inclui M3 e os novos módulos M4');
+    ok(['src/data/m3.js', 'src/ui/minimap.js', 'src/world/crowd.js', 'src/world/feds.js', 'src/world/worldmap.js', 'src/core/fullscreen.js', 'src/data/roadnet.js', 'src/ui/hands.js', 'src/world/interiors.js', 'src/world/rivals.js', 'src/data/m5.js'].every(p => shell.includes(p)), 'SHELL inclui M3, M4 e o módulo M5');
     const cap = JSON.parse(fs.readFileSync(path.join(ROOT, 'capacitor.config.json'), 'utf8'));
     ok(cap.webDir === 'www' && cap.appId === 'com.vetka.blackline', 'capacitor.config.json: webDir www e appId com.vetka.blackline');
     const prepPath = path.join(ROOT, 'scripts', 'prepare-www.sh');

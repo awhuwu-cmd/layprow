@@ -2,7 +2,7 @@
 
 Alvo: 30–60 fps em celulares Android intermediários, com WebGL2 e 4 GB de RAM. O jogo precisa continuar jogável mesmo com qualidade "Baixo". As medições reais em aparelho ainda não foram feitas (sem dispositivo/WebView conectado); o que segue é o que está aplicado no código.
 
-## O que já está aplicado no M2
+## Base contínua (M2)
 
 - **Mundo contínuo sem carregamento**: apartamento e rua vivem na mesma cena; não há troca de cena, reconstrução de malhas nem fade ao cruzar a porta.
 - **Fachadas mescladas por material**: a rua usa `BABYLON.Mesh.MergeMeshes` para agrupar prédios, vitrines e pinturas de pista; materiais são compartilhados (`WorldMaterials`).
@@ -20,7 +20,7 @@ Alvo: 30–60 fps em celulares Android intermediários, com WebGL2 e 4 GB de RAM
 - **Áudio sintetizado**: zero arquivos grandes; nós de áudio são criados e descartados por disparo.
 - **Estado único e leve**: IndexedDB grava um JSON pequeno (KB), com históricos limitados.
 
-## O que o M3 adicionou
+## M3: chunks, crowd, HUD e minimapa
 
 - **Streaming por chunks (6 quadras):** a avenida tem 6 chunks de 50 m (`street.js`), cada um com nó raiz próprio. `updateStreaming({x,z})` ativa a quadra quando `|x − centro| ≤ 62 m` e mantém a Quadra 4 (apartamento) sempre ativa (`ALWAYS_ON_CHUNKS = [4]`). Quadra desativada chama `node.setEnabled(false)` e desliga também as luzes daquele chunk (`applyChunkPower`).
 - **Malhas mescladas e congeladas por chunk:** dentro de cada quadra, fachadas, vitrines, placas e pinturas são fundidas por material com `MergeMeshes`, marcadas `isPickable = false` e `freezeWorldMatrix()`. O apartamento também congela a matriz mundial dos filhos do nó raiz.
@@ -32,7 +32,17 @@ Alvo: 30–60 fps em celulares Android intermediários, com WebGL2 e 4 GB de RAM
 - **HUD com atualização por diferença:** chips de fome, risco federal, quadra, calor, relógio, saldo e modo só escrevem no DOM quando o valor muda (`_last.*`).
 - **Tempo de jogo unificado:** `state.processTime(minutos)` roda uma vez por avanço de relógio e resolve fornecedores, entrega, eventos, pedidos e risco passivo, sem timers paralelos por sistema.
 - **Telemetria pronta:** `window.Blackline.stats()` expõe `fps` (`engine.getFps()`), contagem de malhas/materiais, fome, calor e estágio federal para diagnóstico pelo console remoto.
-- **PWA offline:** `sw.js` faz cache-first de 36 entradas do shell (sem CDN). O service worker só registra em `http(s)`.
+- **PWA offline:** `sw.js` faz cache-first de 43 entradas do shell (sem CDN), incluindo `src/data/m5.js` no M5. O service worker só registra em `http(s)`.
+
+## M4/M5: otimização em tempo de execução e custo do M5
+
+- **Prioridade e limite de luzes (`core/perf.js`):** `optimizeWorld` ordena luzes por proximidade a cada 0,3 s, reordena `lightSources` das malhas só quando muda e limita `maxSimultaneousLights` a 5; luzes internas iluminam apenas o apartamento/interiores e luzes de rua não atravessam paredes.
+- **Fusão de malhas estáticas por chunk:** `mergeStatic` agrupa malhas do mesmo material/atributos com `MergeMeshes`, marca `isPickable = false` e congela a matriz mundial; aplicado a chunks e anel norte.
+- **Resolução dinâmica:** se o FPS cai abaixo de 38, o hardware scaling sobe em passos de 0,15 até +0,5; acima de 55, recupera 0,1; o `baseScale` continua vindo do preset de qualidade.
+- **Sombras e imagem:** mapa de sombra do apartamento atualizado a 30 Hz; tone mapping ACES, exposição, contraste e vinheta configurados uma vez; asfalto molhado com brilho especular barato.
+- **Minimapa a 15 Hz:** `main.js` acumula `minimapClock` e só atualiza/desenha o canvas a cada 1/15 s (antes era por quadro), reduzindo custo de Canvas 2D sem afetar a direção.
+- **M5 sem geometria nova:** sites próprios, defesa, ocorrências, missões, alertas e Correios interativos vivem em `GameState`, HTML/CSS e DOM sob demanda; nenhum modelo, textura ou partícula extra entra na cena. `processTime` continua unificado e os históricos/listas M5 são limitados na normalização para o save não crescer sem controle.
+- **Sons M5 reaproveitados:** alertas e Correios usam sons sintetizados já existentes (`confirm`, `error`, `delivery`), sem novos buffers.
 
 ## Próximos passos de otimização
 
@@ -42,8 +52,8 @@ Alvo: 30–60 fps em celulares Android intermediários, com WebGL2 e 4 GB de RAM
 4. `scene.freezeActiveMeshes()` e revisão de `isPickable` em todos os nós para cortar custo de picking.
 5. Medir `engine.getFps()` e draw calls em aparelho real; criar painel de debug opcional (ex.: tecla `F3`) e calibrar o raio de streaming (62 m) e os presets de qualidade.
 6. Compressão de texturas (`basis`/`.ktx2`) e áudio (`.ogg`) quando assets externos forem adotados.
-7. Reduzir o custo do minimapa (atualizar a 30 Hz ou só quando a câmera/estado mudar) se a medição em celular indicar gargalo.
-8. Pausar Crowd/Feds fora do campo de visão ou em qualidade Baixa.
+7. Pausar Crowd/Feds fora do campo de visão ou em qualidade Baixa.
+8. Revisar o custo de `processTime` e dos re-renders das janelas M5 (Segurança/Diário) em sessões longas, mantendo os históricos limitados.
 
 ## Metas
 

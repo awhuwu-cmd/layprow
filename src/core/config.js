@@ -2,9 +2,9 @@
 export const APP = {
   name: 'PROJECT BLACKLINE',
   codename: 'BLACKLINE',
-  version: '0.4.0',
-  milestone: 'M4',
-  build: 'bairro aberto, mãos, lojas visitáveis e rivais',
+  version: '0.5.0',
+  milestone: 'M5',
+  build: 'sites próprios, defesa digital, eventos recorrentes, Correios interativos e campanha',
   saveKey: 'slot1',
   dbName: 'blackline',
   dbVersion: 1,

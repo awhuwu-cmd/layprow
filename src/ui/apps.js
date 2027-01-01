@@ -4,6 +4,10 @@ import { listDir, readFile, resolvePath, isDir, getNode } from '../data/fs.js';
 import { FEED_POSTS, MARKET_ITEMS } from '../data/messages.js';
 import { STOCK, VPN_CATALOG, RIVAL_SITES, vpnById, siteById } from '../data/network.js';
 import { SUPPLIERS, CAMERAS, CAMERA_OFF_MINUTES } from '../data/m3.js';
+import {
+  OWN_SITES, SITE_UPGRADES, DEFENSE_THREATS, threatById, occurrenceById,
+  incidentDefById, missionById, PACKAGING
+} from '../data/m5.js';
 import { escapeHtml as h, formatMoney } from '../core/ui.js';
 import { getHandsUI } from './hands.js';
 
@@ -80,8 +84,19 @@ const filesApp = {
       if (openFile) {
         const n = getNode(openFile);
         if (n && !isDir(n)) {
+          const fileHead = document.createElement('div');
+          fileHead.className = 'file-head';
+          const back = document.createElement('button');
+          back.type = 'button'; back.className = 'btn-line'; back.textContent = '← voltar';
+          back.addEventListener('click', () => { openFile = null; callAudio(ctx.audio, 'uiClick'); render(); });
+          const fname = document.createElement('b');
+          fname.textContent = openFile.split('/').pop();
+          const meta = document.createElement('small');
+          meta.textContent = n.content.length + ' caracteres · ' + n.content.split('\n').length + ' linha(s)';
+          fileHead.appendChild(back); fileHead.appendChild(fname); fileHead.appendChild(meta);
+          body.appendChild(fileHead);
           const pre = document.createElement('div');
-          pre.style.cssText = 'white-space:pre-wrap;font-size:10px;line-height:1.65;color:#b7c9da;border:1px solid rgba(126,224,255,.12);padding:9px;background:rgba(6,10,18,.6)';
+          pre.className = 'file-view';
           pre.textContent = n.content;
           body.appendChild(pre);
           return;
@@ -100,8 +115,9 @@ const filesApp = {
         const isFolder = isDir(node[name]);
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'app-row';
+        const leaf = isFolder ? '' : (typeof node[name] === 'string' ? node[name] : ((node[name] && node[name].content) || ''));
         b.innerHTML = '<span class="ico">' + (isFolder ? '▸' : '·') + '</span><span>' + h(name) + (isFolder ? '/' : '') +
-          '<small>' + (isFolder ? 'pasta' : (node[name].content.length + ' caracteres')) + '</small></span>';
+          '<small>' + (isFolder ? 'pasta' : (leaf.length + ' caracteres')) + '</small></span>';
         b.addEventListener('click', () => {
           if (ctx.audio) callAudio(ctx.audio, 'uiClick');
           if (isFolder) { cwd = resolvePath(cwd, name); render(); }
@@ -386,6 +402,21 @@ const ordersApp = {
         hist.appendChild(row);
       }
       body.appendChild(hist);
+
+      // ---------- M5: envios da loja nos Correios ----------
+      const ships = (state.data.correios && state.data.correios.shipments) || [];
+      if (ships.length) {
+        const tr = document.createElement('div');
+        tr.className = 'orders-tracking';
+        tr.innerHTML = '<div class="order-h">ENVIOS NOS CORREIOS <span class="dim">' + ships.length + ' registro(s)</span></div>';
+        for (const sh of ships.slice(0, 5)) {
+          const row = document.createElement('div'); row.className = 'proc track-row';
+          row.innerHTML = '<b>' + h(sh.title) + ' · ' + h(sh.buyer) + '</b><span>' + h(String(sh.status || '').toUpperCase()) +
+            ' · ' + h(sh.packagingName || '') + '</span>';
+          tr.appendChild(row);
+        }
+        body.appendChild(tr);
+      }
     }
 
     render();
@@ -410,6 +441,23 @@ const ordersApp = {
 };
 
 // ================= MENSAGENS =================
+function systemThread(state) {
+  const d = state.data;
+  const msgs = [];
+  const rep = state.reputation ? state.reputation() : 0;
+  const lvl = state.progressionLevel ? state.progressionLevel().label : 'INICIANTE';
+  msgs.push({ from: 'them', text: 'Central do bairro: reputação ' + rep + ' (' + lvl + '). Acompanhe missões e eventos por aqui.', at: state.clock() });
+  const m = state.activeMission ? state.activeMission() : null;
+  if (m) msgs.push({ from: 'them', text: 'MISSÃO ' + m.tag + ' · ' + m.title + ': ' + m.objective, at: state.clock() });
+  const occ = state.activeOccurrences ? state.activeOccurrences() : [];
+  for (const o of occ) msgs.push({ from: 'them', text: 'EVENTO · ' + o.title + ': ' + o.desc + ' Responda pelo Diário ou pelo alerta no HUD.', at: state.clock() });
+  const alerts = state.activeDefenseAlerts ? state.activeDefenseAlerts() : [];
+  for (const al of alerts) msgs.push({ from: 'them', text: 'DEFESA · ' + al.title + ' (' + al.siteId + '): ' + al.desc + ' Resolva no app Segurança.', at: state.clock() });
+  const inc = state.pendingCorreiosIncidents ? state.pendingCorreiosIncidents() : [];
+  for (const sh of inc) msgs.push({ from: 'them', text: 'CORREIOS · ' + sh.title + ': ' + (sh.incident ? sh.incident.title : 'incidente') + '. Resolva no balcão ou na Carteira.', at: state.clock() });
+  return { id: '__sistema', name: 'Central do Bairro', color: '#7ee0ff', role: 'sistema · avisos da campanha', unread: 0, system: true, messages: msgs };
+}
+
 const messagesApp = {
   title: 'Mensagens', glyph: '✉', w: 600, h: 430,
   create(body, ctx) {
@@ -421,14 +469,14 @@ const messagesApp = {
 
     function render() {
       if (destroyed) return;
-      const threads = state.data.threads;
+      const threads = state.data.threads.concat([systemThread(state)]);
       if (!threads.find(t => t.id === selected)) selected = threads[0].id;
       body.innerHTML = '';
       const title = document.createElement('div');
       title.className = 'app-title'; title.textContent = 'MENSAGENS';
       body.appendChild(title);
       const sub = document.createElement('div');
-      sub.className = 'app-sub'; sub.textContent = 'rede local · contatos fictícios · respostas alteram a campanha';
+      sub.className = 'app-sub'; sub.textContent = 'rede local · contatos fictícios · avisos da campanha em tempo real';
       body.appendChild(sub);
 
       const list = document.createElement('div');
@@ -436,14 +484,14 @@ const messagesApp = {
       for (const th of threads) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'thread-item' + (th.id === selected ? ' on' : '');
+        b.className = 'thread-item' + (th.id === selected ? ' on' : '') + (th.system ? ' sys' : '');
         const last = th.messages[th.messages.length - 1];
         b.innerHTML = '<span class="av" style="color:' + th.color + '">' + h(th.name.charAt(0)) + '</span>' +
           '<span><b>' + h(th.name) + (th.unread ? ' <span style="color:#f6c453">●</span>' : '') + '</b><small>' + h(th.role) + ' · ' + h((last ? last.text : '').slice(0, 34)) + '…</small></span>';
         b.addEventListener('click', () => {
           callAudio(ctx.audio, 'uiClick');
           selected = th.id;
-          state.openThread(th.id);
+          if (!th.system) state.openThread(th.id);
           render();
         });
         list.appendChild(b);
@@ -568,69 +616,270 @@ const walletApp = {
           '<span class="val' + (t.amount < 0 ? ' neg' : '') + '">' + h((t.amount < 0 ? '-' : '+') + formatMoney(Math.abs(t.amount))) + '</span>';
         body.appendChild(row);
       }
+
+      // ---- M5: envios dos Correios, incidentes e renda dos sites ----
+      const m5 = d.m5 || {};
+      const ships = (d.correios && d.correios.shipments) || [];
+      const incidents = ships.filter(sh => sh.incident && !sh.incident.resolved);
+      if (ships.length || (m5.enabled)) {
+        const shHead = document.createElement('div');
+        shHead.className = 'app-sub'; shHead.style.marginTop = '14px'; shHead.textContent = 'CORREIOS · RASTREIO E INCIDENTES';
+        body.appendChild(shHead);
+        if (incidents.length) {
+          for (const sh of incidents) {
+            const card = document.createElement('div');
+            card.className = 'm5-incident';
+            card.dataset.shipment = sh.id;
+            card.innerHTML = '<b>' + h(sh.incident.title) + '</b><small>' + h(sh.title) + ' · ' + h(sh.incident.desc) + '</small>';
+            const def = incidentDefById(sh.incident.defId);
+            for (const c of def.choices) {
+              const cb = mkBtn(c.label + (c.money ? ' (' + (c.money < 0 ? '−' : '+') + formatMoney(Math.abs(c.money)) + ')' : ''), 'btn-line', () => {
+                const r = state.resolveCorreiosIncident(sh.id, c.id);
+                if (r.ok) {
+                  callAudio(ctx.audio, 'confirm');
+                  toastOf(ctx, r.result, { title: 'CORREIOS' });
+                } else {
+                  callAudio(ctx.audio, 'error');
+                  toastOf(ctx, 'Correios: ' + r.reason + '.', { title: 'CORREIOS', kind: 'bad' });
+                }
+                render();
+              }, false);
+              card.appendChild(cb);
+            }
+            body.appendChild(card);
+          }
+        }
+        if (!ships.length) {
+          const empty = document.createElement('div'); empty.className = 'app-sub';
+          empty.textContent = 'Nenhum envio ainda. Despache um pedido no balcão dos Correios (Quadra 2).';
+          body.appendChild(empty);
+        }
+        for (const sh of ships.slice(0, 5)) {
+          const row = document.createElement('div');
+          row.className = 'proc track-row';
+          const stLabel = sh.status === 'entregue' ? 'ENTREGUE' : sh.status === 'perdido' ? 'PERDIDO' : sh.status === 'incidente' ? 'INCIDENTE' : sh.status.toUpperCase();
+          row.innerHTML = '<b>' + h(sh.title) + ' · ' + h(sh.buyer) + '</b><span>' + h(stLabel) + ' · ' + h(sh.packagingName || sh.packaging || '') +
+            ' · líquido ' + h(formatMoney(sh.payout)) + (sh.usedGloves ? ' · luvas' : ' · sem luvas') + '</span>';
+          body.appendChild(row);
+        }
+        const sum = document.createElement('div');
+        sum.className = 'app-sub'; sum.style.marginTop = '8px';
+        let totalIncome = 0;
+        if (d.ownSites) for (const id of Object.keys(d.ownSites)) totalIncome += d.ownSites[id].totalIncome || 0;
+        sum.textContent = 'RENDA DOS SITES: ' + formatMoney(totalIncome) + ' · reputação: ' + (m5.rep || 0) + ' · sites online: ' +
+          (state.ownSiteList ? state.ownSiteList().filter(s => s.unlocked && s.onlineNow).length : 0);
+        body.appendChild(sum);
+      }
     }
     render();
     return { update() { render(); } };
   }
 };
 
-// ================= MONITOR =================
+// ================= SEGURANÇA (antigo Monitor) =================
 const monitorApp = {
-  title: 'Monitor', glyph: '▥', w: 460, h: 400,
+  title: 'Segurança', glyph: '⛨', w: 640, h: 500,
   create(body, ctx) {
     const state = ctx.state;
-    const procs = [
-      ['vanta-ui', 4.1], ['vanta-term', 1.0], ['vanta-mensageiro', 0.7],
-      ['vanta-carteira', 0.3], ['vanta-rede', 2.4], ['indexador', 0.8], ['monitor', 0.5]
-    ];
-    body.innerHTML =
-      '<div class="app-title">MONITOR DO SISTEMA</div>' +
-      '<div class="app-sub" id="monSub">VANTA OS 1.0.0 · sessão lok3s · nó 04</div>' +
-      '<div class="bars">' +
-        '<div class="bar-row">CPU <span data-cpu style="float:right;color:#7ee0ff"></span><div class="bar"><i data-cpubar></i></div></div>' +
-        '<div class="bar-row">Memória <span data-ram style="float:right;color:#7ee0ff"></span><div class="bar"><i data-rambar></i></div></div>' +
-        '<div class="bar-row">Rede local <span data-net style="float:right;color:#7ee0ff"></span><div class="bar"><i data-netbar></i></div></div>' +
-      '</div>' +
-      '<div class="app-sub" style="margin-top:12px">PROCESSOS</div>' +
-      '<div id="monProcs"></div>' +
-      '<div class="app-sub" style="margin-top:12px" id="monFoot"></div>';
-    const procsBox = body.querySelector('#monProcs');
-    for (const [name, pct] of procs) {
-      const row = document.createElement('div');
-      row.className = 'proc';
-      row.innerHTML = '<b>' + h(name) + '</b><span>' + pct.toFixed(1) + '% · ' + (12 + Math.round(pct * 3)) + ' MB</span>';
-      procsBox.appendChild(row);
-    }
-    const f = (sel) => body.querySelector(sel);
-    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-    let t = 1.3;
-    function tick() {
-      t += 0.7;
+    const A = ctx.audio || null;
+    let destroyed = false;
+
+    function render() {
+      if (destroyed) return;
       const d = state.data;
-      const cpu = clamp(21 + Math.sin(t * 0.9) * 7 + Math.sin(t * 2.3) * 3 + Object.keys(d.flags).length, 4, 97);
-      const ram = clamp(44 + Math.sin(t * 0.4) * 4 + d.transactions.length * 0.15, 5, 96);
-      const net = clamp(13 + Math.sin(t * 1.7 + 1) * 9 + (d.threads.reduce((n, x) => n + x.messages.length, 0)) + state.vpnCapacity() * 2, 2, 98);
-      const set = (k, v) => {
-        const lab = f('[data-' + k + ']'); if (lab) lab.textContent = v.toFixed(0) + '%';
-        const bar = f('[data-' + k + 'bar]'); if (bar) bar.style.width = v.toFixed(0) + '%';
-      };
-      set('cpu', cpu); set('ram', ram); set('net', net);
-      const foot = f('#monFoot');
-      if (foot) foot.textContent = 'tempo de jogo: ' + Math.floor((d.stats.playSeconds || 0) / 60) + ' min · passos: ' + (d.stats.steps || 0) +
-        ' · calor: ' + Math.round(d.heat || 0) + '% · VPN: ' + state.vpnCapacity() + ' nó(s) · ataques: ' + (d.stats.attacks || 0);
+      body.innerHTML = '';
+      const title = document.createElement('div');
+      title.className = 'app-title'; title.textContent = 'SEGURANÇA';
+      body.appendChild(title);
+      const sub = document.createElement('div');
+      sub.className = 'app-sub'; sub.textContent = 'sites próprios · defesa digital fictícia · melhorias e reputação';
+      body.appendChild(sub);
+
+      if (!d.m5.enabled) {
+        const box = document.createElement('div');
+        box.className = 'app-banner';
+        box.textContent = 'A Central de Segurança ainda não foi ativada nesta campanha. Ative para colocar seus sites no ar e receber alertas de defesa.';
+        body.appendChild(box);
+        body.appendChild(mkBtn('ATIVAR CENTRAL DE SEGURANÇA', 'btn-line gold', () => {
+          state.enableM5();
+          callAudio(A, 'confirm');
+          toastOf(ctx, 'Central de Segurança ativada. Seu primeiro site entrou no ar.', { title: 'SEGURANÇA' });
+          render();
+        }, false));
+        return;
+      }
+
+      // ----- reputação / progressão -----
+      const prog = state.repProgress();
+      const head = document.createElement('div');
+      head.className = 'sec-head';
+      head.innerHTML = '<div><small>REPUTAÇÃO</small><b>' + prog.rep + ' / 100</b></div>' +
+        '<div><small>NÍVEL</small><b>' + h(prog.label) + '</b></div>' +
+        '<div><small>PRÓXIMO</small><b>' + h(prog.nextLabel) + ' (' + prog.nextAt + ')</b></div>';
+      body.appendChild(head);
+      const repBar = document.createElement('div');
+      repBar.className = 'bar sec-repbar';
+      const repFill = document.createElement('i');
+      repFill.style.width = Math.min(100, Math.round(prog.rep)) + '%';
+      repBar.appendChild(repFill);
+      body.appendChild(repBar);
+
+      // ----- alertas de defesa -----
+      const alerts = state.activeDefenseAlerts();
+      const ah = document.createElement('div');
+      ah.className = 'order-h';
+      ah.innerHTML = 'ALERTAS DE DEFESA <span class="dim">' + alerts.length + ' ativo(s)</span>';
+      body.appendChild(ah);
+      if (!alerts.length) {
+        const e = document.createElement('div'); e.className = 'app-sub';
+        e.textContent = 'Nenhum alerta agora. Alertas surgem com o tempo de jogo e também pelo botão de alerta no HUD.';
+        body.appendChild(e);
+      }
+      for (const al of alerts) {
+        const threat = threatById(al.threatId);
+        const siteDef = OWN_SITES.find(s => s.id === al.siteId);
+        const card = document.createElement('div');
+        card.className = 'sec-alert sev-' + (al.severity || 1);
+        card.dataset.alert = al.id;
+        const left = Math.max(0, Math.ceil(al.expiresAt - d.time.minutes));
+        const ch = document.createElement('div');
+        ch.className = 'sec-alert-head';
+        ch.innerHTML = '<b>' + h(al.title) + '</b><small>' + h(siteDef ? siteDef.name : al.siteId) + ' · expira em ' + left + ' min</small>';
+        card.appendChild(ch);
+        const p = document.createElement('div');
+        p.className = 'sec-alert-desc';
+        p.textContent = al.desc;
+        card.appendChild(p);
+        if (threat) {
+          const opts = document.createElement('div');
+          opts.className = 'sec-options';
+          for (const opt of threat.options) {
+            const cost = opt.cost ? ' · R$ ' + opt.cost : '';
+            const label = opt.label + cost;
+            const b = mkBtn(label, 'btn-line sec-opt', () => {
+              const r = state.resolveDefenseAlert(al.id, opt.id);
+              if (r.ok) {
+                callAudio(A, r.grade === 'best' ? 'confirm' : r.grade === 'ok' ? 'uiClick' : 'error');
+                toastOf(ctx, r.result + ' (dano ' + r.damage + '%, queda ' + r.downtimeMin + ' min)', { title: 'DEFESA', kind: r.grade === 'bad' ? 'bad' : undefined });
+              } else {
+                callAudio(A, 'error');
+                toastOf(ctx, 'Defesa: ' + r.reason + '.', { title: 'DEFESA', kind: 'bad' });
+              }
+              render();
+            }, !!(opt.cost && d.player.money < opt.cost));
+            b.dataset.option = opt.id;
+            b.title = opt.desc;
+            const desc = document.createElement('small');
+            desc.textContent = opt.desc;
+            const wrap = document.createElement('div');
+            wrap.className = 'sec-opt-wrap';
+            wrap.appendChild(b); wrap.appendChild(desc);
+            opts.appendChild(wrap);
+          }
+          card.appendChild(opts);
+        }
+        body.appendChild(card);
+      }
+
+      // ----- sites próprios -----
+      const sh = document.createElement('div');
+      sh.className = 'order-h';
+      sh.innerHTML = 'SITES PRÓPRIOS <span class="dim">renda por hora de jogo</span>';
+      body.appendChild(sh);
+      for (const s of state.ownSiteList()) {
+        const card = document.createElement('div');
+        card.className = 'sec-site' + (s.unlocked ? '' : ' locked') + (s.unlocked && !s.onlineNow ? ' offline' : '');
+        card.dataset.site = s.id;
+        if (!s.unlocked) {
+          card.innerHTML = '<div class="sec-site-head"><b>' + h(s.name) + '</b><small>BLOQUEADO · reputação ' + s.unlockRep + '</small></div>' +
+            '<small class="dim">' + h(s.tagline) + ' — ' + h(s.desc) + '</small>';
+          body.appendChild(card);
+          continue;
+        }
+        const status = s.onlineNow ? 'ONLINE' : (s.downtimeLeft > 0 ? 'QUEDA TEMPORÁRIA · ' + s.downtimeLeft + ' min' : 'FORA DO AR');
+        const ups = Object.keys(s.upgrades || {});
+        card.innerHTML = '<div class="sec-site-head"><b>' + h(s.name) + '</b><small class="' + (s.onlineNow ? 'ok' : 'warn') + '">' + h(status) + '</small></div>' +
+          '<small>' + h(s.host) + ' · integridade ' + Math.round(s.integrity) + '% · renda +R$ ' + s.incomePerHour + '/h' +
+          (ups.length ? ' · melhorias: ' + h(ups.join(', ')) : '') + '</small>';
+        const bar = document.createElement('div');
+        bar.className = 'bar';
+        const fill = document.createElement('i');
+        fill.style.width = Math.max(0, Math.min(100, Math.round(s.integrity))) + '%';
+        if (s.integrity < 35) fill.style.background = '#ff6b7a';
+        bar.appendChild(fill);
+        card.appendChild(bar);
+        const upRow = document.createElement('div');
+        upRow.className = 'sec-upgrades';
+        for (const up of SITE_UPGRADES) {
+          const owned = !!(s.upgrades && s.upgrades[up.id]);
+          const b = mkBtn(owned ? up.name + ' ✓' : up.name + ' · R$ ' + up.price, 'btn-line sec-upgrade', () => {
+            const r = state.buySiteUpgrade(s.id, up.id);
+            if (r.ok) {
+              callAudio(A, 'confirm');
+              toastOf(ctx, up.name + ' instalado em ' + s.name + '.', { title: 'SEGURANÇA' });
+            } else {
+              callAudio(A, 'error');
+              toastOf(ctx, 'Melhoria: ' + r.reason + '.', { title: 'SEGURANÇA', kind: 'bad' });
+            }
+            render();
+          }, owned || d.player.money < up.price);
+          b.dataset.upgrade = up.id;
+          b.title = up.desc;
+          upRow.appendChild(b);
+        }
+        if (!s.onlineNow || s.integrity < 60) {
+          const rb = mkBtn('RECUPERAR SITE', 'btn-line gold sec-restore', () => {
+            const r = state.restoreOwnSite(s.id);
+            if (r.ok) {
+              callAudio(A, 'confirm');
+              toastOf(ctx, 'Site recuperado: integridade ' + Math.round(r.integrity) + '%' + (r.cost ? ' (R$ ' + r.cost + ')' : ' (mutirão grátis)') + '.', { title: 'SEGURANÇA' });
+            } else {
+              callAudio(A, 'error');
+              toastOf(ctx, 'Recuperação: ' + r.reason + '.', { title: 'SEGURANÇA', kind: 'bad' });
+            }
+            render();
+          }, false);
+          rb.dataset.restore = s.id;
+          upRow.appendChild(rb);
+        }
+        card.appendChild(upRow);
+        body.appendChild(card);
+      }
+
+      // ----- histórico de defesa -----
+      const hist = (d.m5.defenseHistory || []).slice(0, 6);
+      const hh = document.createElement('div');
+      hh.className = 'order-h';
+      hh.innerHTML = 'HISTÓRICO DE DEFESA <span class="dim">resolvidos: ' + d.m5.defenseResolved + '</span>';
+      body.appendChild(hh);
+      if (!hist.length) {
+        const e = document.createElement('div'); e.className = 'app-sub'; e.textContent = 'Nenhum alerta resolvido ainda.';
+        body.appendChild(e);
+      }
+      for (const row of hist) {
+        const el = document.createElement('div');
+        el.className = 'proc sec-hist';
+        el.innerHTML = '<b>' + h(row.title) + '</b><span>' + (row.expired ? 'EXPIRADO' : h(String(row.grade || '').toUpperCase())) +
+          ' · dano ' + row.damage + '% · ' + h(row.at || '') + '</span>';
+        body.appendChild(el);
+      }
     }
-    tick();
-    const id = setInterval(tick, 650);
-    return { destroy() { clearInterval(id); } };
+
+    render();
+    return { update() { render(); }, destroy() { destroyed = true; } };
   }
 };
 
 // ================= DIÁRIO =================
 const journalApp = {
-  title: 'Diário', glyph: '✎', w: 460, h: 420,
+  title: 'Diário', glyph: '✎', w: 640, h: 500,
   create(body, ctx) {
     const state = ctx.state;
+    const A = ctx.audio || null;
+    let destroyed = false;
+
     function render() {
+      if (destroyed) return;
       const d = state.data;
       body.innerHTML = '';
       const title = document.createElement('div');
@@ -642,31 +891,121 @@ const journalApp = {
       body.appendChild(sub);
 
       const obj = document.createElement('div');
-      obj.style.cssText = 'border-left:2px solid #b06bff;padding:6px 9px;margin-bottom:10px;font-size:10px;line-height:1.55;color:#d8c9f5';
-      obj.innerHTML = '<span style="font-size:8px;letter-spacing:.2em;color:#8f7bb5;display:block;margin-bottom:3px">OBJETIVO ATUAL</span>' + h(state.currentObjective());
+      obj.className = 'journal-obj';
+      obj.innerHTML = '<span>OBJETIVO ATUAL</span>' + h(state.currentObjective());
       body.appendChild(obj);
 
-      const checks = [
-        ['computerOpened', 'Ligar o computador'], ['readIris', 'Ler a mensagem de Íris'], ['repliedIris', 'Responder Íris'],
-        ['paidRent', 'Pagar o aluguel'], ['checkedFeed', 'Abrir a rede NÓS'], ['wentOutside', 'Sair para a rua'],
-        ['droveCar', 'Dirigir o sedan'], ['packedOnce', 'Preparar um lote'], ['deliveredOnce', 'Fazer uma entrega'],
-        ['vpnBought', 'Comprar um nó VPN'], ['attackedOnce', 'Sobrecarregar um site rival'],
-        ['ateOnce', 'Comer algo no mercado/lanchonete'], ['boughtGloves', 'Comprar luvas'],
-        ['boughtCamera', 'Comprar a câmera compacta'], ['orderedSupplier', 'Pedir lote a um fornecedor'],
-        ['photoTaken', 'Fotografar os pacotes (C)'], ['listingCreated', 'Anunciar na Minha Loja'],
-        ['shippedOnce', 'Despachar um pedido'], ['bankErased', 'Apagar registros no Banco Atlas'],
-        ['cameraDisabled', 'Desligar uma câmera de rota']
-      ];
-      const list = document.createElement('div');
-      list.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 12px;margin-bottom:10px';
-      for (const [flag, label] of checks) {
-        const s = document.createElement('span');
-        s.style.cssText = 'font-size:8px;color:' + (d.flags[flag] ? '#8dffb0' : '#61758a');
-        s.textContent = (d.flags[flag] ? '✓ ' : '· ') + label;
-        list.appendChild(s);
+      // ----- missão ativa -----
+      const mh = document.createElement('div');
+      mh.className = 'order-h';
+      mh.innerHTML = 'MISSÃO ATIVA' + (d.m5.enabled ? ' <span class="dim">reputação ' + d.m5.rep + '</span>' : '');
+      body.appendChild(mh);
+      const m = state.activeMission();
+      if (!d.m5.enabled) {
+        const e = document.createElement('div'); e.className = 'app-sub';
+        e.textContent = 'A campanha M5 começa ao abrir o computador ou o app Segurança.';
+        body.appendChild(e);
+      } else if (m) {
+        const prog = state.missionProgress(m);
+        const card = document.createElement('div');
+        card.className = 'mission-card';
+        card.dataset.mission = m.id;
+        card.innerHTML = '<div class="mission-tag">' + h(m.tag) + '</div>' +
+          '<div class="mission-title">' + h(m.title) + '</div>' +
+          '<p><b>Contexto:</b> ' + h(m.context) + '</p>' +
+          '<p><b>Motivo:</b> ' + h(m.motive) + '</p>' +
+          '<p><b>Objetivo:</b> ' + h(m.objective) + '</p>';
+        const steps = document.createElement('div');
+        steps.className = 'mission-steps';
+        for (const s of prog.steps) {
+          const row = document.createElement('div');
+          row.className = 'mission-step' + (s.done ? ' done' : '');
+          row.innerHTML = '<span class="ms-check">' + (s.done ? '✓' : '○') + '</span><span><b>' + h(s.label) + '</b><small>' + h(s.hint) + '</small></span>';
+          steps.appendChild(row);
+        }
+        card.appendChild(steps);
+        const rw = document.createElement('div');
+        rw.className = 'mission-reward';
+        rw.innerHTML = '<b>Recompensa:</b> ' + h(m.reward ? m.reward.text : '—') + '<br><b>Consequência:</b> ' + h(m.consequence || '—');
+        card.appendChild(rw);
+        body.appendChild(card);
+      } else {
+        const done = document.createElement('div');
+        done.className = 'mission-card complete';
+        done.textContent = 'Campanha M5 concluída: todos os capítulos foram fechados. Continue operando os sites, eventos e a loja.';
+        body.appendChild(done);
       }
-      body.appendChild(list);
+      const mhist = (d.m5.missions.history || []).slice(0, 3);
+      for (const hrow of mhist) {
+        const row = document.createElement('div');
+        row.className = 'proc';
+        row.innerHTML = '<b>✓ ' + h(hrow.title) + '</b><span>' + h(hrow.reward || '') + ' · ' + h(hrow.at || '') + '</span>';
+        body.appendChild(row);
+      }
 
+      // ----- eventos recorrentes -----
+      const occs = state.activeOccurrences();
+      const eh = document.createElement('div');
+      eh.className = 'order-h';
+      eh.innerHTML = 'EVENTOS RECORRENTES <span class="dim">' + occs.length + ' aguardando atenção</span>';
+      body.appendChild(eh);
+      if (!occs.length) {
+        const e = document.createElement('div'); e.className = 'app-sub';
+        e.textContent = 'Nenhum evento ativo agora. Polícia, fiscalização, clientes e rivais aparecem com o tempo.';
+        body.appendChild(e);
+      }
+      for (const ev of occs) {
+        const def = occurrenceById(ev.defId);
+        const card = document.createElement('div');
+        card.className = 'event-card kind-' + ev.kind;
+        card.dataset.occurrence = ev.id;
+        const left = Math.max(0, Math.ceil(ev.expiresAt - d.time.minutes));
+        card.innerHTML = '<div class="event-head"><b>' + h(ev.title) + '</b><small>expira em ' + left + ' min</small></div>' +
+          '<p>' + h(ev.desc) + '</p>';
+        if (def) {
+          for (const c of def.choices) {
+            const b = mkBtn(c.label, 'btn-line event-choice', () => {
+              const r = state.resolveOccurrence(ev.id, c.id);
+              if (r.ok) {
+                callAudio(A, 'confirm');
+                toastOf(ctx, r.result, { title: 'EVENTO' });
+              } else {
+                callAudio(A, 'error');
+                toastOf(ctx, 'Evento: ' + r.reason + '.', { title: 'EVENTO', kind: 'bad' });
+              }
+              render();
+            }, false);
+            b.dataset.choice = c.id;
+            b.title = c.desc;
+            card.appendChild(b);
+          }
+        }
+        body.appendChild(card);
+      }
+      const occHist = (d.m5.occurrences.history || []).slice(0, 4);
+      for (const hrow of occHist) {
+        const row = document.createElement('div');
+        row.className = 'proc event-history' + (hrow.expired ? ' expired' : '');
+        row.innerHTML = '<b>' + (hrow.expired ? '✕ ' : '✓ ') + h(hrow.title) + '</b><span>' + h(hrow.result) + ' · ' + h(hrow.at || '') + '</span>';
+        body.appendChild(row);
+      }
+
+      // ----- defesa resumida -----
+      const dalerts = state.activeDefenseAlerts();
+      if (dalerts.length) {
+        const dh = document.createElement('div');
+        dh.className = 'order-h';
+        dh.innerHTML = 'DEFESA DOS SITES <span class="dim">' + dalerts.length + ' alerta(s)</span>';
+        body.appendChild(dh);
+        for (const al of dalerts) {
+          const row = document.createElement('div');
+          row.className = 'proc event-history';
+          row.innerHTML = '<b>! ' + h(al.title) + '</b><span>' + h(al.siteId) + ' · expira em ' + Math.max(0, Math.ceil(al.expiresAt - d.time.minutes)) + ' min · resolva no app Segurança</span>';
+          body.appendChild(row);
+        }
+      }
+
+      // ----- anotações -----
       const add = document.createElement('div');
       add.className = 'note-add';
       const input = document.createElement('input');
@@ -677,6 +1016,7 @@ const journalApp = {
         state.addNote(input.value);
         input.value = '';
         callAudio(ctx.audio, 'uiClick');
+        render();
       };
       btn.addEventListener('click', submit);
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
@@ -704,7 +1044,8 @@ const journalApp = {
         const inp = body.querySelector('.note-add input');
         if (inp && document.activeElement === inp && inp.value) return;
         render();
-      }
+      },
+      destroy() { destroyed = true; }
     };
   }
 };
@@ -1826,6 +2167,25 @@ const storeApp = {
           ' · risco ' + hrow.risk + '% ' + (hrow.safe ? '· seguro' : '· arriscado') + ' · ' + h(hrow.at) + '</span>';
         body.appendChild(row);
       }
+
+      // ---------- M5: rastreio dos Correios ----------
+      const ships = (d.correios && d.correios.shipments) || [];
+      if (ships.length) {
+        const th = document.createElement('div'); th.className = 'order-h';
+        th.innerHTML = 'RASTREIO DOS CORREIOS <span class="dim">' + ships.filter(s => s.status !== 'entregue' && s.status !== 'perdido').length + ' em andamento</span>';
+        body.appendChild(th);
+        for (const sh of ships.slice(0, 6)) {
+          const row = document.createElement('div'); row.className = 'proc track-row';
+          const label = sh.status === 'entregue' ? 'ENTREGUE' : sh.status === 'perdido' ? 'PERDIDO' : sh.status === 'incidente' ? 'INCIDENTE' : sh.status.toUpperCase();
+          row.innerHTML = '<b>' + h(sh.title) + ' · ' + h(sh.buyer) + '</b><span>' + h(label) + ' · ' + h(sh.packagingName || '') +
+            ' · ' + (sh.usedGloves ? 'luvas' : 'sem luvas') + (sh.incident && !sh.incident.resolved ? ' · ' + h(sh.incident.title) + ' (resolva no balcão ou na Carteira)' : '') + '</span>';
+          body.appendChild(row);
+        }
+      }
+      const hintCorreios = document.createElement('div');
+      hintCorreios.className = 'app-sub'; hintCorreios.style.marginTop = '8px';
+      hintCorreios.textContent = 'Despacho completo com conferência, embalagem, luvas e rastreio: balcão dos Correios (Quadra 2).';
+      body.appendChild(hintCorreios);
     }
     render();
     return { update() { render(); }, destroy() { destroyed = true; } };
