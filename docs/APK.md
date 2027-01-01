@@ -3,13 +3,15 @@
 ## Situação real nesta entrega
 
 - **APK debug gerado:** sim, pelo GitHub Actions no repositório `awhuwu-cmd/layprow`
-  (workflow **Build Android APK (M5)**, releases em
-  <https://github.com/awhuwu-cmd/layprow/releases>, tag `m5-build-*`, arquivo
-  `project-blackline-m5-debug.apk`; builds anteriores: `m4-build-3` e
-  `m3-build-2`). O build passa pelos testes (`1437 passaram, 0 falharam`),
-  aplica `sensorLandscape` e o modo imersivo (`applyImmersive()` em
-  `MainActivity.java`) e compila com sucesso. Ainda **não foi instalado nem
-  testado em aparelho real**.
+  (workflow **Build Android APK (M5)**, release
+  [`m5-build-4`](https://github.com/awhuwu-cmd/layprow/releases/tag/m5-build-4),
+  ~6,2 MB, arquivo `project-blackline-m5-debug.apk`; builds anteriores:
+  `m4-build-3` e `m3-build-2`). O build passou pelos testes (`1437 passaram,
+  0 falharam`), aplicou `sensorLandscape` e o modo imersivo (`applyImmersive()`
+  em `MainActivity.java`) e compilou com sucesso. Uma cópia está em
+  `Download/project-blackline-m5-debug.apk` (6.472.404 bytes; SHA-256
+  `e0adcdf7c64886b3d92030bfe3636a0a0db7ea80b26ac62821bfba2c9b03d774`). Ainda
+  **não foi instalado nem testado em aparelho real**.
 - **PWA instalável:** sim. O jogo continua sendo um site estático com `manifest.webmanifest`,
   `sw.js` (cache offline `blackline-m5-v0.5.0`), ícones em `icons/` e registro opcional do
   service worker em `src/main.js`.
@@ -195,6 +197,6 @@ Capacitor não herda isso automaticamente. Antes de distribuir:
 | `www/` para Capacitor | Gerado por `sh scripts/prepare-www.sh` (testado) e no CI |
 | Configuração Capacitor | Pronta no repositório |
 | Projeto `android/` | Gerado no CI pelo `npx cap add android` (não fica no repositório) |
-| APK debug | **Gerado pelo GitHub Actions** — workflow M5, release `m5-build-*` |
+| APK debug | **Gerado pelo GitHub Actions** — workflow M5, release `m5-build-4` (~6,2 MB) |
 | APK release assinado | Não gerado (exige keystore própria) |
 | Teste em aparelho real | **Não realizado** |

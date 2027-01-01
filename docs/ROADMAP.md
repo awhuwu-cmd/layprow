@@ -51,7 +51,7 @@ Cada milestone entrega funcionalidade real e testável. Nada é marcado como pro
 
 ## M5 — Operação, defesa e campanha (atual, concluído em código)
 
-**Status:** implementado e validado por **1437 asserções headless** (`node tests/smoke.cjs`, 0 falhas). APK debug M5 gerado pelo workflow **Build Android APK (M5)** em Releases (`m5-build-*`). Falta conferência visual/áudio/toque em aparelho real.
+**Status:** implementado e validado por **1437 asserções headless** (`node tests/smoke.cjs`, 0 falhas). APK debug M5 gerado pelo workflow **Build Android APK (M5)** em Releases ([`m5-build-4`](https://github.com/awhuwu-cmd/layprow/releases/tag/m5-build-4)). Falta conferência visual/áudio/toque em aparelho real.
 
 - **Sites próprios e renda:** Lok3s Supply (R$ 20/h, rep 0), Nó 04 (R$ 14/h, rep 4) e Rádio Rua 9 (R$ 26/h, rep 10); renda passiva por minuto de jogo enquanto online e com integridade > 50%; cura lenta, queda e recuperação.
 - **Reputação e melhorias:** 0–100 com 5 níveis (INICIANTE → LENDA DA RUA 9); Escudo de tráfego (R$ 180), Backup automático (R$ 150) e Sensores de acesso (R$ 140) por site, com contra-medida nas ameaças.

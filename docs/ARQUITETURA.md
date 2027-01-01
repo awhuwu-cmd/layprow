@@ -42,7 +42,7 @@ project-blackline/
 ├── vite.config.js             # Config preparada (não usada localmente)
 ├── tsconfig.json              # allowJs + checkJs para migração gradual
 ├── .github/workflows/
-│   └── android.yml            # Testes + Capacitor + modo imersivo/paisagem + APK debug e release m5-build-*
+│   └── android.yml            # Testes + Capacitor + modo imersivo/paisagem + APK debug e releases m5-build-* (atual: m5-build-4)
 ├── scripts/
 │   └── prepare-www.sh         # Copia o shell estático para www/ (rodar com sh)
 ├── vendor/

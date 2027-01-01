@@ -46,12 +46,14 @@ instalar como PWA (manifest + service worker + ícones).
   sh scripts/prepare-www.sh     # ou: npm run prepare:www
   ```
   O bit de execução não persiste neste armazenamento; use `sh`/npm em vez de `./`.
-- **APK:** o APK de depuração é gerado na nuvem pelo GitHub Actions do repositório
-  [`awhuwu-cmd/layprow`](https://github.com/awhuwu-cmd/layprow) e publicado em
-  [Releases do repositório](https://github.com/awhuwu-cmd/layprow/releases)
-  (workflow **Build Android APK (M5)**, tag `m5-build-*`, arquivo
-  `project-blackline-m5-debug.apk`; as builds M4/M3 anteriores continuam em
-  `m4-build-3` e `m3-build-2`). O workflow está em `.github/workflows/android.yml`;
+- **APK:** o APK de depuração M5 foi gerado na nuvem pelo GitHub Actions do
+  repositório [`awhuwu-cmd/layprow`](https://github.com/awhuwu-cmd/layprow) e
+  publicado em
+  [Releases — `m5-build-4`](https://github.com/awhuwu-cmd/layprow/releases/tag/m5-build-4)
+  (~6,2 MB, `project-blackline-m5-debug.apk`; o build passou pelos **1437 testes
+  headless**, compilou e publicou o APK). Uma cópia está em
+  `Download/project-blackline-m5-debug.apk`. As builds M4/M3 anteriores continuam
+  em `m4-build-3` e `m3-build-2`. O workflow está em `.github/workflows/android.yml`;
   ele não ocupa espaço no celular e mantém o **modo imersivo** (tela cheia, barras
   escondidas, recorte de câmera) na `MainActivity`, além de `sensorLandscape`.
   Ainda **não foi instalado/testado em aparelho real** nesta etapa. Passo a passo,
@@ -681,7 +683,7 @@ instalação/execução de um APK. Isso precisa ser conferido no aparelho.
 
 ## Limites conhecidos e próximos passos
 
-- **APK:** debug gerado pelo GitHub Actions (M5 em `m5-build-*`; M4 em `m4-build-3`; M3 em `m3-build-2`); build assinado de produção ainda não; veja `docs/APK.md`.
+- **APK:** debug gerado pelo GitHub Actions (M5 em `m5-build-4`; M4 em `m4-build-3`; M3 em `m3-build-2`); build assinado de produção ainda não; veja `docs/APK.md`.
 - **Sem verificação em aparelho real** nesta etapa (visual, áudio, toque, WebView).
 - Ainda não há rotinas de NPC por horário, pathfinding completo, trânsito com
   semáforos/faixas completos, mais interiores, investigação narrativa com
